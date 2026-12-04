@@ -320,8 +320,8 @@ test('分工：負責範圍可編輯（預設待補），點頭貼可以私訊�
   await chatB.getByRole('button', { name: '送出' }).click();
   await chatB.locator('.bub.out', { hasText: '可以！' }).waitFor();
 
-  // 巧文的對話視窗開著：15 秒內看到回覆，而且不會再跳通知
-  await a.page.clock.runFor(16000);
+  // 巧文的對話視窗開著：30 秒內看到回覆，而且不會再跳通知
+  await a.page.clock.runFor(31000);
   await chatA.locator('.bub.in', { hasText: '可以！' }).waitFor();
   assert.equal(await a.page.locator('#pop').isVisible(), false);
 

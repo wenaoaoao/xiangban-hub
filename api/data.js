@@ -10,6 +10,13 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
 
+// 新上傳的檔案大約用掉幾次雲端寫入（大檔分段上傳：開始＋每段＋結束）
+function uploadOps(before, after) {
+  if (!after?.pathname || after.pathname === before?.pathname) return 0;
+  const part = 8 * 1024 * 1024;
+  return after.size > part ? Math.ceil(after.size / part) + 2 : 1;
+}
+
 export async function GET() {
   try {
     const db = await readAll();
@@ -28,7 +35,7 @@ export async function POST(request) {
   try {
     if (action === 'save') {
       const input = body.item || {};
-      const saved = await mutate((db) => {
+      const saved = await mutate((db, ctx) => {
         db[col] ||= [];
         const now = new Date().toISOString();
         const updatedBy = String(input.updatedBy || '').slice(0, 40);
@@ -36,10 +43,12 @@ export async function POST(request) {
         if (idx >= 0) {
           const before = db[col][idx];
           const item = { ...before, ...clean(col, input, before), updatedAt: now, updatedBy };
+          ctx.extraOps = uploadOps(before.attachment, item.attachment);
           db[col][idx] = item;
           return { item, activity: record(db, describeChange(col, before, item, updatedBy), now) };
         }
         const item = { id: crypto.randomUUID().slice(0, 12), ...clean(col, input), createdAt: now, updatedAt: now, updatedBy };
+        ctx.extraOps = uploadOps(null, item.attachment);
         db[col].push(item);
         if (col === 'messages' && db.messages.length > MAX_MESSAGES) db.messages.splice(0, db.messages.length - MAX_MESSAGES);
         return { item, activity: record(db, describeChange(col, null, item, updatedBy || item.author), now) };

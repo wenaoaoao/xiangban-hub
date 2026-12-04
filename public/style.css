@@ -323,3 +323,7 @@ main > .sec:first-child, main > :first-child .sec:first-child { margin-top: 1rem
 .up-prog { display: flex; gap: .7rem; align-items: center; font-size: .8rem; font-weight: 700; margin-top: .2rem; }
 .up-prog[hidden] { display: none; }
 .up-prog progress { flex: 1; height: 8px; accent-color: var(--ink); }
+.usage { padding: 1.1rem 1.25rem; }
+.usage p { margin-top: .6rem; color: var(--muted); }
+.usage.warn i::after { background: var(--red); }
+.usage.warn b { color: var(--red-ink); }

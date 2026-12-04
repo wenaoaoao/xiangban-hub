@@ -115,3 +115,12 @@ test('資料庫連結只收 http(s) 網址', async () => {
   const ok = await post({ action: 'save', col: 'files', item: { title: 'y', link: 'https://example.com/a' } });
   assert.equal(ok.body.item.link, 'https://example.com/a');
 });
+
+test('記錄本月雲端寫入次數（大檔上傳算多次）', async () => {
+  const before = (await get()).usage?.writes || 0;
+  await post({ action: 'save', col: 'tasks', item: { title: '算一次' } });
+  await post({ action: 'save', col: 'files', item: { title: '大檔', attachment: { pathname: 'files/x.mp4', name: 'x.mp4', size: 25 * 1024 * 1024 } } });
+  const db = await get();
+  assert.match(db.usage.month, /^\d{4}-\d{2}$/);
+  assert.equal(db.usage.writes - before, 1 + (1 + 4 + 2), '25MB 分 4 段：開始＋4 段＋結束，再加存檔一次');
+});

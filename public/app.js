@@ -501,7 +501,7 @@ $('#pop').addEventListener('click', (ev) => {
 
 let lastFetch = 0;
 async function refresh(force = false) {
-  if (!getMe() || (!force && performance.now() - lastFetch < 15000)) return;
+  if (!getMe() || (!force && performance.now() - lastFetch < 60000)) return;
   lastFetch = performance.now();
   try { await load(); } catch { return; } // 網路斷了就等下次
   afterLoad();
@@ -514,7 +514,14 @@ function afterLoad() {
   const busy = $('#form').open || $('#who').open || $('#chat').open || document.activeElement?.matches('input, textarea, select');
   if (!busy) render();
 }
-setInterval(() => { if (document.visibilityState === 'visible') refresh(true); }, POLL_MS);
+// 為了省雲端讀取次數：30 分鐘沒碰網頁就暫停自動檢查，一碰就恢復
+const IDLE_MS = 30 * 60 * 1000;
+let lastTouch = performance.now();
+const isIdle = () => performance.now() - lastTouch > IDLE_MS;
+for (const t of ['pointerdown', 'keydown', 'scroll']) {
+  window.addEventListener(t, () => { const wasIdle = isIdle(); lastTouch = performance.now(); if (wasIdle) refresh(); }, { passive: true, capture: true });
+}
+setInterval(() => { if (document.visibilityState === 'visible' && !isIdle()) refresh(true); }, POLL_MS);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
 window.addEventListener('focus', () => refresh());
 
@@ -627,8 +634,8 @@ $('#chat-form').addEventListener('submit', async (ev) => {
   } catch (e) { toast(e.message); }
   btn.disabled = false; box.focus();
 });
-// 對話開著時，每 15 秒看一次有沒有新訊息
-setInterval(() => { if ($('#chat').open && document.visibilityState === 'visible') refresh(true); }, 15000);
+// 對話開著時，每 30 秒看一次有沒有新訊息
+setInterval(() => { if ($('#chat').open && document.visibilityState === 'visible' && !isIdle()) refresh(true); }, 30000);
 
 // ---------- 資料庫 ----------
 const MAX_MB = 100; // 和 api/upload.js 一致
@@ -677,6 +684,7 @@ function viewFiles() {
     <div class="sec"><h2>資料庫</h2><button class="pill dark" type="button" data-new-file>＋ 上傳</button></div>
     <div class="chips scroll" role="group" aria-label="分類">${chips}</div>
     ${list.length ? `<ul class="list panel" data-testid="file-list">${rows}</ul>` : `<div class="panel empty" data-testid="file-list">這個分類還沒有東西。</div>`}
+    ${usagePanel()}
     <div class="sec"><h2>匯出全部資料</h2></div>
     <div class="panel export">
       <p>定期下載一份備份比較安心。JSON 是完整備份；CSV 可以用 Excel 或 Google 試算表打開。</p>
@@ -688,6 +696,21 @@ function viewFiles() {
         <button class="pill" type="button" data-export="messages">私訊 CSV</button>
       </div>
       <p class="muted small">上傳的檔案本身不在匯出檔裡，請在上面逐一下載。</p>
+    </div>`;
+}
+
+function usagePanel() {
+  if (DB.mode !== 'cloud') return '';
+  const LIMIT = 2000;
+  const month = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7);
+  const n = DB.usage?.month === month ? DB.usage.writes : 0;
+  const pct = Math.min(100, Math.round((n / LIMIT) * 100));
+  const warn = pct >= 80;
+  return `<div class="sec"><h2>本月雲端用量</h2></div>
+    <div class="panel usage ${warn ? 'warn' : ''}" data-testid="usage">
+      <div class="load"><span>寫入</span><i style="--w:${pct}%"></i><b>${pct}%</b></div>
+      <p class="small">約 ${n} ／ ${LIMIT} 次（免費方案每月上限）。每次存檔、傳私訊、上傳都算。
+      ${warn ? '<b>快用完了：這個月請少傳私訊、改用 LINE，存檔前先想好再按。超過的話雲端會停用 30 天。</b>' : ''}</p>
     </div>`;
 }
 
