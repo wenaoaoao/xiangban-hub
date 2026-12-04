@@ -222,3 +222,57 @@ test('日程：有全部種子資料、可篩選、過去的變淡、可新增�
   assert.ok(db.activity.some((a) => a.type === 'event_new' && a.title === '新北社區試煮湯圓' && a.actor === '劉巧文'), '新增日程會留下提醒紀錄');
   await ctx.close();
 });
+
+test('提醒：別人的動作會跳出通知、紅點計數，提醒頁有動態和即將到來', async () => {
+  const post = (body) => fetch(`${base}/api/data`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  // 一件今天截止、交給宋昀芹的任務（開網頁時要提醒一次）
+  await post({ action: 'save', col: 'tasks', item: { title: '交場勘照片', assignee: '宋昀芹', due: '2026-12-04', updatedBy: '宋昀芹', author: '宋昀芹' } });
+
+  const ctx = await browser.newContext({ ...devices['iPhone 13'], locale: 'zh-TW', timezoneId: 'Asia/Taipei' });
+  const page = await ctx.newPage();
+  await page.clock.install({ time: FIXED_NOW });
+  await page.addInitScript(() => localStorage.setItem('xiangban-me', '宋昀芹'));
+  await page.goto(base);
+  const pop = page.locator('#pop');
+  await pop.getByText('今天截止').waitFor();
+  assert.match(await pop.innerText(), /交場勘照片/);
+  assert.equal(await page.locator('#badge').isVisible(), false, '一開始沒有未讀');
+
+  // 魏辰安在別的手機上：把一件任務交給宋昀芹、完成一件任務
+  const db = await getDb();
+  const t5 = db.tasks.find((x) => x.id === 'seed-t5');
+  const t6 = db.tasks.find((x) => x.id === 'seed-t6');
+  await post({ action: 'save', col: 'tasks', item: { ...t5, assignee: '宋昀芹', updatedBy: '魏辰安' } });
+  const done = await post({ action: 'save', col: 'tasks', item: { ...t6, status: '已完成', updatedBy: '魏辰安' } });
+  assert.equal(done.activity[0].type, 'task_done', '存檔時回傳新的動態');
+
+  // 3 分鐘後自動檢查 → 跳出通知、紅點 2
+  await page.clock.runFor(3 * 60 * 1000 + 1000);
+  await pop.getByText(`把「${t5.title}」交給`).waitFor();
+  assert.match(await pop.innerText(), new RegExp(`完成了「${t6.title.replace(/[()（）?？]/g, '.')}」`));
+  await page.locator('#badge', { hasText: '2' }).waitFor();
+  assert.equal(await page.locator('.tabs a[data-tab="alerts"]').getAttribute('aria-label'), '提醒，2 則新動態');
+
+  // 提醒頁：新的兩則在最上面，紅點消失
+  await page.locator('.tabs').getByRole('link', { name: /提醒/ }).click();
+  const feed = page.getByTestId('feed');
+  await feed.getByText('新的').waitFor();
+  assert.equal(await feed.locator('.fd.new').count(), 2);
+  assert.match(await feed.locator('.fd.new').first().innerText(), /辰安/);
+  assert.equal(await page.locator('#badge').isVisible(), false);
+  const up = page.getByTestId('upcoming');
+  assert.match(await up.innerText(), /今天截止[\s\S]*交場勘照片[\s\S]*你負責/);
+
+  // 點動態可以打開那件任務
+  await feed.locator('.fd', { hasText: t5.title }).first().click();
+  assert.equal(await page.locator('#form [name="title"]').inputValue(), t5.title);
+  await page.keyboard.press('Escape');
+
+  // 重新整理：同一天不會重複提醒，也沒有新的未讀
+  await page.reload();
+  await feed.waitFor();
+  await page.clock.runFor(500);
+  assert.equal(await pop.isVisible(), false);
+  assert.equal(await page.locator('#badge').isVisible(), false);
+  await ctx.close();
+});

@@ -50,7 +50,9 @@ function askWho() {
 $('#who-list').addEventListener('click', (ev) => {
   const b = ev.target.closest('button[data-name]'); if (!b) return;
   localStorage.setItem(ME_KEY, b.dataset.name);
-  $('#who').close(); renderMe(); render(); toast(`你好，${b.dataset.name}`);
+  $('#who').close(); renderMe();
+  if (DB) { initSeen(); notify(); }
+  render(); toast(`你好，${b.dataset.name}`);
 });
 // 還沒選人之前不能關掉視窗
 $('#who').addEventListener('cancel', (ev) => { if (!getMe()) ev.preventDefault(); });
@@ -70,7 +72,8 @@ async function remove(col, id) {
   DB[col] = DB[col].filter((x) => x.id !== id);
 }
 async function save(col, item) {
-  const { item: saved } = await api('POST', { action: 'save', col, item: { ...item, author: item.id ? item.author : (item.author || getMe()), updatedBy: getMe() } });
+  const { item: saved, activity = [] } = await api('POST', { action: 'save', col, item: { ...item, author: item.id ? item.author : (item.author || getMe()), updatedBy: getMe() } });
+  (DB.activity ||= []).push(...activity);
   const list = DB[col]; const i = list.findIndex((x) => x.id === saved.id);
   if (i >= 0) list[i] = saved; else list.push(saved);
   return saved;
@@ -341,6 +344,159 @@ function openEventForm(ev = null) {
   $('#form').showModal();
 }
 
+
+// ---------- 提醒 ----------
+const POLL_MS = 3 * 60 * 1000; // 開著時每 3 分鐘查一次
+const seenKey = () => `xiangban-seen:${getMe()}`;     // 看過提醒頁到哪一筆（伺服器時間）
+const poppedKey = () => `xiangban-popped:${getMe()}`; // 跳出通知到哪一筆
+const upKey = () => `xiangban-upcoming:${getMe()}`;   // 今天已提醒過的即將到來事項
+const newestAt = () => (DB.activity || []).reduce((m, a) => (a.createdAt > m ? a.createdAt : m), '');
+const fromOthers = (after) => (DB.activity || []).filter((a) => a.actor !== getMe() && a.createdAt > after);
+const unreadCount = () => fromOthers(localStorage.getItem(seenKey()) || '').length;
+const memberIdx = (name) => Math.max(0, MEMBERS.indexOf(name)) % 3;
+const avatar = (name, cls = '') => `<span class="av av-${memberIdx(name)} ${cls}" aria-hidden="true">${esc(short(name || '？').slice(0, 1))}</span>`;
+const you = (name) => (name === getMe() ? '你' : short(name || '有人'));
+
+function initSeen() {
+  // 第一次以某個身分開啟：從現在開始算，不把以前的全部跳出來
+  const now = newestAt();
+  if (localStorage.getItem(seenKey()) === null) localStorage.setItem(seenKey(), now);
+  if (localStorage.getItem(poppedKey()) === null) localStorage.setItem(poppedKey(), now);
+}
+
+function describe(a) {
+  const t = `「${esc(a.title)}」`;
+  switch (a.type) {
+    case 'task_new': return a.target && a.target !== a.actor ? `新增任務${t}，交給 <b>${esc(you(a.target))}</b>` : `新增了任務${t}`;
+    case 'task_done': return `完成了${t}`;
+    case 'task_claim': return `認領了${t}`;
+    case 'task_assign': return `把${t}交給 <b>${esc(you(a.target))}</b>`;
+    case 'task_unassign': return `把${t}放回任務池`;
+    case 'event_new': return `新增了日程${t}`;
+    default: return `更新了${t}`;
+  }
+}
+const ICON = { task_done: '✓', task_claim: '▲', task_assign: '→', task_new: '＋', event_new: '●', task_unassign: '↩' };
+
+/** 接下來 7 天：日程，以及還沒完成、快到期或已過期的任務 */
+function upcoming(t = today()) {
+  const out = [];
+  for (const e of DB.events) {
+    if (!e.date || e.status === '已完成') continue;
+    const d = daysBetween(t, e.date);
+    if ((d >= 0 && d <= 7) || isNow(e, t)) out.push({ kind: 'event', id: e.id, title: e.title, days: Math.max(d, 0), now: isNow(e, t), who: '', item: e });
+  }
+  for (const x of DB.tasks) {
+    if (!x.due || x.status === '已完成') continue;
+    const d = daysBetween(t, x.due);
+    if (d <= 7) out.push({ kind: 'task', id: x.id, title: x.title, days: d, who: x.assignee, item: x });
+  }
+  return out.sort((a, b) => a.days - b.days);
+}
+function whenLabel(u) {
+  if (u.now) return '進行中';
+  if (u.days < 0) return `過期 ${-u.days} 天`;
+  if (u.days === 0) return u.kind === 'task' ? '今天截止' : '今天';
+  if (u.days === 1) return u.kind === 'task' ? '明天截止' : '明天';
+  return `${u.days} 天後`;
+}
+
+function viewAlerts() {
+  const t = today();
+  const seen = localStorage.getItem(seenKey()) || '';
+  const up = upcoming(t);
+  const upHtml = up.length ? up.map((u) => `
+    <li class="up ${u.days < 0 ? 'late' : ''} ${u.who === getMe() ? 'mine' : ''}" data-open="${u.kind}:${esc(u.id)}" tabindex="0">
+      <span class="up-when">${whenLabel(u)}</span>
+      <span class="body"><span class="t">${esc(u.title)}</span>
+        <span class="sub">${u.kind === 'event' ? `日程・${esc(eventWhen(u.item))}` : `<span>任務・${u.who ? (u.who === getMe() ? '<b class="who">你負責</b>' : esc(u.who)) : '還沒人認領'}</span>`}</span></span>
+    </li>`).join('') : '<li class="panel-empty">接下來 7 天沒有排定的事。</li>';
+
+  const acts = [...(DB.activity || [])].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 80);
+  const groups = { 新的: [], 今天: [], 這週: [], 更早: [] };
+  const now = Date.now();
+  for (const a of acts) {
+    const isNew = a.actor !== getMe() && a.createdAt > seen;
+    const age = (now - new Date(a.createdAt)) / 86400000;
+    groups[isNew ? '新的' : ymd(new Date(a.createdAt)) === t ? '今天' : age < 7 ? '這週' : '更早'].push({ ...a, isNew });
+  }
+  const feed = Object.entries(groups).filter(([, l]) => l.length).map(([name, l]) => `
+    <h3 class="fd-h">${name}</h3>
+    <ul class="list panel feed">${l.map((a) => `
+      <li class="fd ${a.isNew ? 'new' : ''} ${a.target === getMe() ? 'to-me' : ''}" data-open="${a.refCol === 'events' ? 'event' : 'task'}:${esc(a.refId)}" tabindex="0">
+        ${avatar(a.actor)}
+        <span class="body"><span class="fd-t"><b>${esc(you(a.actor))}</b> ${describe(a)}</span>
+          <span class="sub">${timeAgo(a.createdAt)}</span></span>
+        <span class="fd-ic fd-${esc(a.type)}" aria-hidden="true">${ICON[a.type] || '•'}</span>
+      </li>`).join('')}</ul>`).join('');
+
+  // 打開提醒頁就算看過了
+  localStorage.setItem(seenKey(), newestAt() > seen ? newestAt() : seen);
+  setTimeout(updateBadge);
+  return `
+    <div class="sec"><h2>即將到來</h2><span class="muted small">7 天內</span></div>
+    <ul class="list panel ups" data-testid="upcoming">${upHtml}</ul>
+    <div class="sec"><h2>動態</h2></div>
+    <div data-testid="feed">${feed || '<div class="panel empty">還沒有動態。有人新增、認領或完成任務時會出現在這裡。</div>'}</div>`;
+}
+
+function updateBadge() {
+  const b = $('#badge'); if (!b || !DB || !getMe()) return;
+  const n = location.hash === '#alerts' ? 0 : unreadCount();
+  b.hidden = !n; b.textContent = n > 9 ? '9+' : String(n);
+  $('.tabs a[data-tab="alerts"]').setAttribute('aria-label', n ? `提醒，${n} 則新動態` : '提醒');
+}
+
+/** 跳出通知：別人的新動態，以及今天、明天的事（每天每件只跳一次） */
+function notify() {
+  if (!DB || !getMe()) return;
+  const msgs = [];
+  const popped = localStorage.getItem(poppedKey()) || '';
+  for (const a of fromOthers(popped).reverse()) msgs.push({ who: a.actor, html: `<b>${esc(you(a.actor))}</b> ${describe(a)}` });
+  if (newestAt() > popped) localStorage.setItem(poppedKey(), newestAt());
+
+  const t = today();
+  let state; try { state = JSON.parse(localStorage.getItem(upKey())) || {}; } catch { state = {}; }
+  if (state.day !== t) state = { day: t, ids: [] };
+  for (const u of upcoming(t)) {
+    const soon = u.kind === 'event' ? u.days <= 1 && !u.now : u.who === getMe() && u.days <= 1;
+    if (!soon || state.ids.includes(u.id)) continue;
+    state.ids.push(u.id);
+    msgs.push({ who: '', html: `<b>${whenLabel(u)}</b>　${esc(u.title)}` });
+  }
+  localStorage.setItem(upKey(), JSON.stringify(state));
+  if (msgs.length) showPop(msgs);
+}
+
+let popTimer;
+function showPop(msgs) {
+  const el = $('#pop');
+  const shown = msgs.slice(0, 2);
+  el.innerHTML = shown.map((m) => `<a class="pop-card" href="#alerts">${m.who ? avatar(m.who) : '<span class="av av-bell" aria-hidden="true">!</span>'}<span class="pop-t">${m.html}</span></a>`).join('')
+    + (msgs.length > 2 ? `<a class="pop-card more" href="#alerts">還有 ${msgs.length - 2} 則 →</a>` : '');
+  el.hidden = false;
+  clearTimeout(popTimer); popTimer = setTimeout(() => { el.hidden = true; }, 7000);
+}
+
+$('#pop').addEventListener('click', () => { $('#pop').hidden = true; });
+
+let lastFetch = 0;
+async function refresh(force = false) {
+  if (!getMe() || (!force && performance.now() - lastFetch < 15000)) return;
+  lastFetch = performance.now();
+  try { await load(); } catch { return; } // 網路斷了就等下次
+  afterLoad();
+}
+function afterLoad() {
+  initSeen(); notify(); updateBadge();
+  // 正在填表單或打字時不要重畫
+  const busy = $('#form').open || $('#who').open || document.activeElement?.matches('input, textarea, select');
+  if (!busy) render();
+}
+setInterval(() => { if (document.visibilityState === 'visible') refresh(true); }, POLL_MS);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
+window.addEventListener('focus', () => refresh());
+
 // ---------- 其他分頁（之後的步驟） ----------
 const PLACEHOLDER = (name) => `<div class="sec"><h2>${name}</h2></div><div class="panel empty">這一頁下一步會做好。</div>`;
 const VIEWS = {
@@ -348,7 +504,7 @@ const VIEWS = {
   schedule: viewSchedule,
   tasks: viewTasks,
   team: () => PLACEHOLDER('分工與私訊'),
-  alerts: () => PLACEHOLDER('提醒'),
+  alerts: viewAlerts,
 };
 
 function render() {
@@ -357,6 +513,7 @@ function render() {
   document.querySelectorAll('.tabs a').forEach((a) => a.removeAttribute('aria-current'));
   $(`.tabs a[data-tab="${name}"]`).setAttribute('aria-current', 'page');
   $('#view').innerHTML = DB && getMe() ? VIEWS[name]() : '<p class="loading">載入中…</p>';
+  updateBadge();
 }
 
 // ---------- 操作 ----------
@@ -386,12 +543,22 @@ $('#view').addEventListener('click', (ev) => {
   if (ee) return openEventForm(DB.events.find((x) => x.id === ee.dataset.editEvent));
   const ed = ev.target.closest('[data-edit]');
   if (ed) return openTaskForm(DB.tasks.find((x) => x.id === ed.dataset.edit));
+  const op = ev.target.closest('[data-open]');
+  if (op) return openRef(op.dataset.open);
 });
+function openRef(ref) {
+  const [kind, id] = ref.split(':');
+  const item = (kind === 'event' ? DB.events : DB.tasks).find((x) => x.id === id);
+  if (!item) return toast('這一筆已經被刪除了');
+  return kind === 'event' ? openEventForm(item) : openTaskForm(item);
+}
 $('#view').addEventListener('keydown', (ev) => {
   const ed = ev.target.closest('[data-edit]');
   if (ed && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); openTaskForm(DB.tasks.find((x) => x.id === ed.dataset.edit)); }
   const ee = ev.target.closest('[data-edit-event]');
   if (ee && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); openEventForm(DB.events.find((x) => x.id === ee.dataset.editEvent)); }
+  const op = ev.target.closest('[data-open]');
+  if (op && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); openRef(op.dataset.open); }
 });
 $('#view').addEventListener('submit', async (ev) => {
   if (!ev.target.matches('[data-quick]')) return;
@@ -409,4 +576,5 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
 renderMe();
 if (!getMe()) askWho();
 render();
-load().then(render).catch((e) => { $('#view').innerHTML = `<div class="panel empty">${esc(e.message)}　<button class="pill dark" onclick="location.reload()">重新整理</button></div>`; });
+lastFetch = performance.now();
+load().then(afterLoad).catch((e) => { $('#view').innerHTML = `<div class="panel empty">${esc(e.message)}　<button class="pill dark" onclick="location.reload()">重新整理</button></div>`; });

@@ -37,15 +37,13 @@ export async function POST(request) {
           const before = db[col][idx];
           const item = { ...before, ...clean(col, input, before), updatedAt: now, updatedBy };
           db[col][idx] = item;
-          record(db, describeChange(col, before, item, updatedBy), now);
-          return item;
+          return { item, activity: record(db, describeChange(col, before, item, updatedBy), now) };
         }
         const item = { id: crypto.randomUUID().slice(0, 12), ...clean(col, input), createdAt: now, updatedAt: now, updatedBy };
         db[col].push(item);
-        record(db, describeChange(col, null, item, updatedBy || item.author), now);
-        return item;
+        return { item, activity: record(db, describeChange(col, null, item, updatedBy || item.author), now) };
       });
-      return json({ item: saved });
+      return json(saved);
     }
     if (action === 'delete') {
       const removed = await mutate((db) => {
