@@ -40,7 +40,7 @@ const ME_KEY = 'xiangban-me';
 const getMe = () => localStorage.getItem(ME_KEY) || '';
 function renderMe() {
   const me = getMe();
-  $('#me-btn').innerHTML = me ? `<b>${esc(me)}</b> · 換人` : '選擇我是誰';
+  $('#me-btn').innerHTML = me ? `${esc(me)} ▾` : '選擇我是誰';
 }
 function askWho() {
   const dlg = $('#who');
@@ -80,30 +80,49 @@ async function save(col, item) {
 const LEVEL_ORDER = Object.fromEntries(TASK_LEVELS.map((l, i) => [l, i]));
 const byPriority = (a, b) => (LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level])
   || (a.due || '9999').localeCompare(b.due || '9999') || a.createdAt.localeCompare(b.createdAt);
-const lv = (level) => `<span class="lv lv-${esc(level)}">${esc(level)}</span>`;
+// 分級：形狀＋文字（▲ 緊急、■ 重要、● 一般），不只靠顏色
+const SHAPE = { 緊急: 'tri', 重要: 'sq', 一般: 'ci' };
+const shape = (level, cls = '') => `<svg class="shape-i ${cls}" aria-hidden="true"><use href="#i-${SHAPE[level] || 'ci'}"/></svg>`;
+const lv = (level) => `<span class="lv lv-${esc(level)}">${shape(level)}${esc(level)}</span>`;
 const memberOptions = (selected, emptyLabel = '未分配') => [`<option value="">${emptyLabel}</option>`,
   ...MEMBERS.map((m) => `<option value="${esc(m)}" ${m === selected ? 'selected' : ''}>${esc(m)}</option>`)].join('');
+const short = (name) => (name.length >= 3 ? name.slice(1) : name); // 魏辰安 → 辰安
 
-function taskCard(x, { mine = false } = {}) {
-  const t = today();
+function dueText(x) {
+  if (!x.due) return '';
+  const late = x.status !== '已完成' && x.due < today();
+  return `<span class="${late ? 'overdue' : ''}">${late ? '已過期・' : '截止 '}${esc(fmtDate(x.due))}</span>`;
+}
+
+/** 「我的」清單中的一列 */
+function taskRow(x) {
   const done = x.status === '已完成';
-  const dueHtml = x.due ? `<span class="${!done && x.due < t ? 'overdue' : ''}">${!done && x.due < t ? '已過期・' : ''}截止 ${esc(fmtDate(x.due))}</span>` : '';
-  const who = x.assignee ? `<span class="who">負責：${esc(x.assignee)}</span>` : '<span class="who none">未分配</span>';
-  let acts = '';
-  if (!mine && !done) {
-    acts = `<div class="acts">
-      ${x.assignee !== getMe() ? `<button class="btn primary" type="button" data-claim="${esc(x.id)}">我來做</button>` : ''}
-      <select data-assign="${esc(x.id)}" aria-label="分配給：${esc(x.title)}">${memberOptions(x.assignee, x.assignee ? '取消分配' : '分配給…')}</select>
-    </div>`;
-  }
-  return `<li class="task bar-${esc(x.level)} ${done ? 'done' : ''}" data-task="${esc(x.id)}">
-    <div class="top-row">
+  return `<li class="row bar-${esc(x.level)} ${done ? 'done' : ''}" data-task="${esc(x.id)}">
+    <input class="check" type="checkbox" data-done="${esc(x.id)}" ${done ? 'checked' : ''} aria-label="完成：${esc(x.title)}">
+    <div class="body">
+      <div class="t" data-edit="${esc(x.id)}" role="button" tabindex="0">${esc(x.title)}</div>
+      ${x.kind === '待決定' || x.due ? `<div class="sub">${x.kind === '待決定' ? '<span>待決定</span>' : ''}${dueText(x)}</div>` : ''}
+    </div>
+    ${lv(x.level)}
+  </li>`;
+}
+
+/** 「任務」看板中的一張卡 */
+function taskCard(x) {
+  const done = x.status === '已完成';
+  const meta = [x.kind === '待決定' ? '<span>待決定</span>' : '', dueText(x),
+    x.assignee ? `<span class="who">負責：${esc(x.assignee)}</span>` : ''].filter(Boolean).join('');
+  return `<li class="kc bar-${esc(x.level)} ${done ? 'done' : ''}" data-task="${esc(x.id)}">
+    <div class="kc-top">
       <input class="check" type="checkbox" data-done="${esc(x.id)}" ${done ? 'checked' : ''} aria-label="完成：${esc(x.title)}">
-      <div class="body">
-        <div class="t" data-edit="${esc(x.id)}" role="button" tabindex="0">${esc(x.title)}</div>
-        <div class="sub">${lv(x.level)}${x.kind === '待決定' ? '<span class="kind">待決定</span>' : ''}${mine ? '' : who}${dueHtml}</div>
-      </div>
-    </div>${acts}</li>`;
+      <div class="body"><div class="t" data-edit="${esc(x.id)}" role="button" tabindex="0">${esc(x.title)}</div>
+        ${meta ? `<div class="sub">${meta}</div>` : ''}</div>
+    </div>
+    ${done ? '' : `<div class="ac">
+      ${x.assignee !== getMe() ? `<button class="pill dark" type="button" data-claim="${esc(x.id)}">我來做</button>` : ''}
+      <select class="pill" data-assign="${esc(x.id)}" aria-label="分配給：${esc(x.title)}">${memberOptions(x.assignee, x.assignee ? '取消分配' : '交給…')}</select>
+    </div>`}
+  </li>`;
 }
 
 // ---------- 我的 ----------
@@ -118,47 +137,69 @@ function viewMe() {
   const mine = DB.tasks.filter((x) => x.assignee === me);
   const open = mine.filter((x) => x.status !== '已完成').sort(byPriority);
   const done = mine.filter((x) => x.status === '已完成').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const late = open.filter((x) => x.due && x.due < t).length;
   const unassigned = DB.tasks.filter((x) => !x.assignee && x.status !== '已完成').length;
+  const load = MEMBERS.map((m) => [m, DB.tasks.filter((x) => x.assignee === m && x.status !== '已完成').length]);
+  const maxLoad = Math.max(1, ...load.map(([, n]) => n));
   const ev = nextEvent(t);
   const d = ev && daysBetween(t, ev.date);
   return `
-    <section class="intro">
-      <p class="eyebrow">${esc(me)}</p>
-      <p class="hello">${open.length ? `你有 <b class="num">${open.length}</b> 件待辦` : '目前沒有待辦'}</p>
-      <p class="intro-sub">${unassigned ? `<a href="#tasks">${unassigned} 件任務還沒人認領</a>` : '所有任務都有人負責了'}</p>
-    </section>
-    ${ev ? `<a class="next" href="#schedule" data-testid="next-event">
-      <span class="eyebrow">下一個日期</span>
-      <span class="next-row"><span class="n">${d === 0 ? '今天' : `${d}<small>天後</small>`}</span>
-      <span class="next-t"><span class="t">${esc(ev.title)}</span><span class="muted">${esc(fmtDate(ev.date))}</span></span></span></a>` : ''}
-    <h2 class="label">我的待辦</h2>
+    <div class="bento">
+      ${ev ? `<a class="tile t-red" href="#schedule" data-testid="next-event">
+        <div><div class="k">下一個日期</div><div class="num">${d === 0 ? '今天' : `${d}<small>天後</small>`}</div></div>
+        <div class="ev"><b>${esc(ev.title)}</b><span>${esc(fmtDate(ev.date))}</span></div>
+        <svg class="deco" style="right:-34px;top:-40px" aria-hidden="true"><use href="#i-ci"/></svg></a>` : ''}
+      <div class="tile t-yel"><div class="k">我的待辦</div><div class="num" data-testid="my-count">${open.length}<small>件</small></div>
+        <div class="sub">${late ? `${late} 件已過期` : open.length ? '都還沒過期' : '目前沒有'}</div>
+        <svg class="deco sq" aria-hidden="true"><use href="#i-sq"/></svg></div>
+      <a class="tile t-blu" href="#tasks"><div class="k">沒人認領</div><div class="num">${unassigned}<small>件</small></div>
+        <div class="sub">去任務頁認領 →</div>
+        <svg class="deco tri" aria-hidden="true"><use href="#i-tri"/></svg></a>
+      <div class="tile t-wht"><div class="k">大家手上的待辦</div>
+        <div class="bars">${load.map(([m, n]) => `<div class="load"><span>${esc(short(m))}</span><i style="--w:${Math.round((n / maxLoad) * 100)}%"></i><b>${n}</b></div>`).join('')}</div></div>
+    </div>
+    <div class="sec"><h2>我的待辦</h2></div>
     <form class="quick" data-quick>
       <input type="text" name="title" placeholder="新增一件我的待辦" aria-label="新增一件我的待辦" maxlength="300">
-      <button class="btn primary" type="submit">新增</button>
+      <button class="pill dark" type="submit">＋ 新增</button>
     </form>
-    ${open.length ? `<ul class="list task-list" data-testid="my-tasks">${open.map((x) => taskCard(x, { mine: true })).join('')}</ul>`
-      : `<div class="empty" data-testid="my-tasks">沒有待辦。可以到 <a href="#tasks">任務</a> 認領一件。</div>`}
+    ${open.length ? `<ul class="list panel" data-testid="my-tasks">${open.map(taskRow).join('')}</ul>`
+      : `<div class="panel empty" data-testid="my-tasks">沒有待辦。可以到 <a href="#tasks">任務</a> 認領一件。</div>`}
     ${done.length ? `<details class="done-box"><summary>已完成（${done.length}）</summary>
-      <ul class="list task-list">${done.map((x) => taskCard(x, { mine: true })).join('')}</ul></details>` : ''}`;
+      <ul class="list panel">${done.map(taskRow).join('')}</ul></details>` : ''}`;
 }
 
 // ---------- 任務 ----------
 let taskFilter = 'open-unassigned';
 const FILTERS = [
-  ['open-unassigned', '未分配', (x) => !x.assignee && x.status !== '已完成'],
+  ['open-unassigned', '沒人認領', (x) => !x.assignee && x.status !== '已完成'],
   ['open-all', '全部', (x) => x.status !== '已完成'],
   ['done', '已完成', (x) => x.status === '已完成'],
 ];
 function viewTasks() {
-  const seg = FILTERS.map(([k, label, fn]) => `<button type="button" data-filter="${k}" aria-pressed="${k === taskFilter}">${label}（${DB.tasks.filter(fn).length}）</button>`).join('');
+  const chips = FILTERS.map(([k, label, fn]) => `<button type="button" data-filter="${k}" aria-pressed="${k === taskFilter}">${label} <b>${DB.tasks.filter(fn).length}</b></button>`).join('');
   const [, , fn] = FILTERS.find(([k]) => k === taskFilter);
-  const list = DB.tasks.filter(fn).sort(taskFilter === 'done' ? (a, b) => b.updatedAt.localeCompare(a.updatedAt) : byPriority);
+  const list = DB.tasks.filter(fn);
+  let body;
+  if (taskFilter === 'done') {
+    const sorted = list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    body = sorted.length ? `<ul class="list panel" data-testid="task-list">${sorted.map(taskRow).join('')}</ul>`
+      : '<div class="panel empty" data-testid="task-list">還沒有完成的任務。</div>';
+  } else {
+    const cols = TASK_LEVELS.map((l) => {
+      const items = list.filter((x) => x.level === l).sort(byPriority);
+      return `<section class="col col-${l}" aria-label="${l}">
+        <h3>${shape(l)}${l}<small>${items.length}</small></h3>
+        ${items.length ? `<ul class="list">${items.map(taskCard).join('')}</ul>` : '<p class="col-empty">沒有</p>'}
+      </section>`;
+    }).join('');
+    body = list.length ? `<div class="cols" data-testid="task-list">${cols}</div><p class="hint">← 左右滑動看其他分級</p>`
+      : `<div class="panel empty" data-testid="task-list">${taskFilter === 'open-unassigned' ? '所有任務都有人認領了！' : '沒有任務。'}</div>`;
+  }
   return `
-    <div class="head-row"><h2 class="label">全部任務</h2><button class="btn primary" type="button" data-new-task>＋ 新增任務</button></div>
-    <div class="seg" role="group" aria-label="篩選">${seg}</div>
-    ${list.length ? `<ul class="list task-list" data-testid="task-list">${list.map((x) => taskCard(x)).join('')}</ul>`
-      : `<div class="empty" data-testid="task-list">${taskFilter === 'open-unassigned' ? '所有任務都有人認領了' : '沒有任務。'}</div>`}
-`;
+    <div class="sec"><h2>全部任務</h2><button class="pill dark" type="button" data-new-task>＋ 新增任務</button></div>
+    <div class="chips" role="group" aria-label="篩選">${chips}</div>
+    ${body}`;
 }
 
 // ---------- 任務表單 ----------
@@ -170,7 +211,7 @@ function openTaskForm(task = null) {
       <h2 id="form-title">${task ? '編輯任務' : '新增任務'}</h2>
       <label class="field"><span>標題 <em>必填</em></span><input type="text" name="title" value="${esc(x.title)}" maxlength="300" required></label>
       <fieldset class="lv-pick"><legend>分級</legend>
-        ${TASK_LEVELS.map((l) => `<label class="lv lv-${l}"><input type="radio" name="level" value="${l}" ${l === x.level ? 'checked' : ''}>${l}</label>`).join('')}
+        ${TASK_LEVELS.map((l) => `<label class="lv lv-${l}"><input type="radio" name="level" value="${l}" ${l === x.level ? 'checked' : ''}>${shape(l)}${l}</label>`).join('')}
       </fieldset>
       <label class="field"><span>負責人</span><select name="assignee">${memberOptions(x.assignee)}</select></label>
       <label class="field"><span>截止日</span><input type="date" name="due" value="${esc(x.due)}"></label>
@@ -181,9 +222,9 @@ function openTaskForm(task = null) {
         <label class="field"><span>決定結果</span><textarea name="result" maxlength="1000">${esc(x.result)}</textarea></label>
       </div>
       <div class="form-acts">
-        <button class="btn primary grow" type="submit" value="save">儲存</button>
-        <button class="btn" type="button" data-close>取消</button>
-        ${task ? '<button class="btn danger" type="button" data-delete>刪除</button>' : ''}
+        <button class="pill dark grow" type="submit" value="save">儲存</button>
+        <button class="pill" type="button" data-close>取消</button>
+        ${task ? '<button class="pill danger" type="button" data-delete>刪除</button>' : ''}
       </div>
     </form>`;
   dlg.showModal();
@@ -214,7 +255,7 @@ $('#form').addEventListener('submit', async (ev) => {
 });
 
 // ---------- 其他分頁（之後的步驟） ----------
-const PLACEHOLDER = (name) => `<div class="placeholder"><h2 class="label">${name}</h2><p class="muted">這一頁下一步會做好。</p></div>`;
+const PLACEHOLDER = (name) => `<div class="sec"><h2>${name}</h2></div><div class="panel empty">這一頁下一步會做好。</div>`;
 const VIEWS = {
   me: viewMe,
   schedule: () => PLACEHOLDER('完整日程'),
@@ -272,4 +313,4 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
 renderMe();
 if (!getMe()) askWho();
 render();
-load().then(render).catch((e) => { $('#view').innerHTML = `<div class="card empty">${esc(e.message)}　<button class="btn" onclick="location.reload()">重新整理</button></div>`; });
+load().then(render).catch((e) => { $('#view').innerHTML = `<div class="panel empty">${esc(e.message)}　<button class="pill dark" onclick="location.reload()">重新整理</button></div>`; });

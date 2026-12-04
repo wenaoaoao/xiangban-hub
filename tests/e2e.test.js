@@ -62,10 +62,10 @@ test('我的：顯示下一個日期，可以快速新增自己的待辦並勾�
   await next.waitFor();
   assert.match(await next.innerText(), /18[\s\S]*天後[\s\S]*新北社區第一場小活動/, '12/4 到 12/22 是 18 天');
   await page.getByLabel('新增一件我的待辦').fill('寫活動流程表');
-  await page.getByRole('button', { name: '新增', exact: true }).click();
+  await page.getByRole('button', { name: '＋ 新增', exact: true }).click();
   const box = page.getByRole('checkbox', { name: '完成：寫活動流程表' });
   await box.waitFor();
-  assert.match(await page.locator('.hello').innerText(), /你有\s*1\s*件待辦/);
+  assert.match(await page.getByTestId('my-count').innerText(), /^1\s*件/);
   await box.check();
   await page.getByText('完成了！已通知大家').waitFor();
   await page.getByText('已完成（1）').waitFor();
@@ -80,12 +80,12 @@ test('我的：顯示下一個日期，可以快速新增自己的待辦並勾�
 test('任務：未分配清單可以認領、分配給別人', async () => {
   const { ctx, page } = await as('劉巧文');
   await page.locator('.tabs').getByRole('link', { name: '任務', exact: true }).click();
-  await page.getByRole('button', { name: /^未分配（11）$/ }).waitFor();
+  await page.getByRole('button', { name: /^沒人認領 11$/ }).waitFor();
   // 認領
   const card = page.locator('[data-task="seed-t1"]');
   await card.getByRole('button', { name: '我來做' }).click();
   await page.getByText('已認領，加到你的待辦了').waitFor();
-  await page.getByRole('button', { name: /^未分配（10）$/ }).waitFor();
+  await page.getByRole('button', { name: /^沒人認領 10$/ }).waitFor();
   // 分配給宋昀芹
   await page.getByLabel('分配給：與老五老再談').selectOption('宋昀芹');
   await page.getByText('已分配給 宋昀芹').waitFor();
@@ -110,8 +110,9 @@ test('任務：新增時可以選分級，緊急的排最前面；可以編輯�
   await dlg.getByRole('button', { name: '儲存' }).click();
   await page.getByText('已新增').waitFor();
   const first = page.getByTestId('task-list').locator('li').first();
-  assert.match(await first.innerText(), /訂 12\/22 交通[\s\S]*緊急/);
+  assert.match(await first.innerText(), /訂 12\/22 交通/);
   assert.match(await first.getAttribute('class'), /bar-緊急/);
+  assert.match(await first.locator('xpath=ancestor::section[1]').locator('h3').innerText(), /緊急/, '放在「緊急」欄');
   // 編輯
   await first.getByText('訂 12/22 交通').click();
   await dlg.getByLabel('標題').fill('訂 12/22 交通（租車）');
@@ -146,9 +147,9 @@ test('手機上字夠大（≥16px）、按鈕夠大（≥44px）', async () => 
     .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 14.4) // 標籤與附註最小 0.85rem ≈ 14.45px
     .map((el) => el.textContent.trim().slice(0, 20)));
   assert.deepEqual(small, []);
-  const body = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.task .t')).fontSize));
+  const body = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.kc .t')).fontSize));
   assert.ok(body >= 16, `內文 ${body}px`);
-  const big = await page.locator('.tabs a, .task button, .task select').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+  const big = await page.locator('.tabs a, .kc button, .kc select, .chips button').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
   assert.ok(big.every((h) => h >= 44), `按鈕高度 ${big}`);
   const lines = await page.locator('.brand, .me').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)));
   assert.ok(lines.every((n) => n < 1.9), `標題列只能一行（${lines}）`);
