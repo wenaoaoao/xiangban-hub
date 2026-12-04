@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import { readAll, mutate, deleteFile, isCloud } from '../lib/store.js';
 import { clean, COLLECTIONS, UserError } from '../lib/schema.js';
+import { describeChange, record } from '../lib/activity.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
@@ -33,12 +34,15 @@ export async function POST(request) {
         const updatedBy = String(input.updatedBy || '').slice(0, 40);
         const idx = input.id ? db[col].findIndex((x) => x.id === input.id) : -1;
         if (idx >= 0) {
-          const item = { ...db[col][idx], ...clean(col, input, db[col][idx]), updatedAt: now, updatedBy };
+          const before = db[col][idx];
+          const item = { ...before, ...clean(col, input, before), updatedAt: now, updatedBy };
           db[col][idx] = item;
+          record(db, describeChange(col, before, item, updatedBy), now);
           return item;
         }
         const item = { id: crypto.randomUUID().slice(0, 12), ...clean(col, input), createdAt: now, updatedAt: now, updatedBy };
         db[col].push(item);
+        record(db, describeChange(col, null, item, updatedBy || item.author), now);
         return item;
       });
       return json({ item: saved });

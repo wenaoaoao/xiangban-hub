@@ -48,48 +48,90 @@ test('第一次進入要選名字，之後記住，可以換人', async () => {
   await ctx.close();
 });
 
-test('首頁：倒數、進行中、最新更新都有內容', async () => {
+async function as(name) {
   const { ctx, page } = await phone();
-  await page.addInitScript(() => localStorage.setItem('xiangban-me', '魏辰安'));
+  await page.addInitScript((n) => localStorage.setItem('xiangban-me', n), name);
   await page.goto(base);
-  const cd = page.getByTestId('countdown');
-  await cd.waitFor();
-  const text = await cd.innerText();
-  assert.match(text, /18\s*天後/, '12/4 到 12/22 是 18 天');
-  assert.match(text, /新北社區第一場小活動/);
-  assert.match(text, /已確定/, '狀態要有文字，不能只有顏色');
-  assert.match(await page.getByTestId('ongoing').innerText(), /依二審意見收斂方向/);
-  const ups = page.getByTestId('updates');
-  assert.match(await ups.innerText(), /老五老基金會石岡日照中心/);
-  assert.match(await ups.innerText(), /新北社區/);
+  return { ctx, page };
+}
+const getDb = async () => (await fetch(`${base}/api/data`)).json();
+
+test('我的：顯示下一個日期，可以快速新增自己的待辦並勾選完成', async () => {
+  const { ctx, page } = await as('魏辰安');
+  const next = page.getByTestId('next-event');
+  await next.waitFor();
+  assert.match(await next.innerText(), /18[\s\S]*天後[\s\S]*新北社區第一場小活動/, '12/4 到 12/22 是 18 天');
+  await page.getByLabel('新增一件我的待辦').fill('寫活動流程表');
+  await page.getByRole('button', { name: '新增', exact: true }).click();
+  const box = page.getByRole('checkbox', { name: '完成：寫活動流程表' });
+  await box.waitFor();
+  assert.match(await page.locator('.hello').innerText(), /你有 1 件待辦/);
+  await box.check();
+  await page.getByText('完成了！已通知大家').waitFor();
+  await page.getByText('已完成（1）').waitFor();
+  const db = await getDb();
+  const t = db.tasks.find((x) => x.title === '寫活動流程表');
+  assert.equal(t.assignee, '魏辰安');
+  assert.equal(t.status, '已完成');
+  assert.ok(db.activity.some((a) => a.type === 'task_done' && a.refId === t.id && a.actor === '魏辰安'), '完成會記錄成提醒');
   await ctx.close();
 });
 
-test('首頁：本週待辦可以直接勾選完成，而且會存起來', async () => {
-  // 先新增一筆本週到期的待辦（週六 12/5）
-  const res = await fetch(`${base}/api/data`, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ action: 'save', col: 'todos', item: { title: '買湯圓食材', due: '2026-12-05', owner: '宋昀芹' } }) });
-  const { item } = await res.json();
-  const { ctx, page } = await phone();
-  await page.addInitScript(() => localStorage.setItem('xiangban-me', '魏辰安'));
-  await page.goto(base);
-  const box = page.getByRole('checkbox', { name: '完成：買湯圓食材' });
-  await box.check();
-  await page.getByText('已完成 ✓').waitFor();
-  const db = await (await fetch(`${base}/api/data`)).json();
-  const saved = db.todos.find((t) => t.id === item.id);
-  assert.equal(saved.status, '已完成');
-  assert.equal(saved.updatedBy, '魏辰安', '記錄是誰改的');
+test('任務：未分配清單可以認領、分配給別人', async () => {
+  const { ctx, page } = await as('劉巧文');
+  await page.locator('.tabs').getByRole('link', { name: '任務', exact: true }).click();
+  await page.getByRole('button', { name: /^未分配（11）$/ }).waitFor();
+  // 認領
+  const card = page.locator('[data-task="seed-t1"]');
+  await card.getByRole('button', { name: '我來做' }).click();
+  await page.getByText('已認領，加到你的待辦了').waitFor();
+  await page.getByRole('button', { name: /^未分配（10）$/ }).waitFor();
+  // 分配給宋昀芹
+  await page.getByLabel('分配給：與老五老再談').selectOption('宋昀芹');
+  await page.getByText('已分配給 宋昀芹').waitFor();
+  const db = await getDb();
+  assert.equal(db.tasks.find((x) => x.id === 'seed-t1').assignee, '劉巧文');
+  assert.equal(db.tasks.find((x) => x.id === 'seed-t3').assignee, '宋昀芹');
+  const assign = db.activity.find((a) => a.type === 'task_assign' && a.refId === 'seed-t3');
+  assert.equal(assign.actor, '劉巧文'); assert.equal(assign.target, '宋昀芹');
+  // 認領的任務出現在「我的」
+  await page.locator('.tabs').getByRole('link', { name: '我的', exact: true }).click();
+  await page.getByRole('checkbox', { name: '完成：確認 12/22 新北社區活動細節' }).waitFor();
+  await ctx.close();
+});
+
+test('任務：新增時可以選分級，緊急的排最前面；可以編輯、刪除', async () => {
+  const { ctx, page } = await as('宋昀芹');
+  await page.goto(`${base}/#tasks`);
+  await page.getByRole('button', { name: '＋ 新增任務' }).click();
+  const dlg = page.getByRole('dialog');
+  await dlg.getByLabel('標題').fill('訂 12/22 交通');
+  await dlg.getByText('緊急', { exact: true }).click();
+  await dlg.getByRole('button', { name: '儲存' }).click();
+  await page.getByText('已新增').waitFor();
+  const first = page.getByTestId('task-list').locator('li').first();
+  assert.match(await first.innerText(), /訂 12\/22 交通[\s\S]*緊急/);
+  assert.match(await first.getAttribute('class'), /bar-緊急/);
+  // 編輯
+  await first.getByText('訂 12/22 交通').click();
+  await dlg.getByLabel('標題').fill('訂 12/22 交通（租車）');
+  await dlg.getByRole('button', { name: '儲存' }).click();
+  await page.getByText('已儲存').waitFor();
+  await page.getByText('訂 12/22 交通（租車）').waitFor();
+  // 刪除
+  page.once('dialog', (d) => d.accept());
+  await page.getByText('訂 12/22 交通（租車）').click();
+  await dlg.getByRole('button', { name: '刪除' }).click();
+  await page.getByText('已刪除').waitFor();
+  assert.ok(!(await getDb()).tasks.some((x) => x.title.startsWith('訂 12/22 交通')));
   await ctx.close();
 });
 
 test('五個分頁都在，點了會切換', async () => {
-  const { ctx, page } = await phone();
-  await page.addInitScript(() => localStorage.setItem('xiangban-me', '魏辰安'));
-  await page.goto(base);
-  for (const name of ['時程', '動態', '待辦', '資料庫', '首頁']) {
-    await page.getByRole('link', { name, exact: true }).click();
-    await page.locator(`.tabs a[aria-current="page"]:text-is("${name}")`).waitFor();
+  const { ctx, page } = await as('魏辰安');
+  for (const name of ['日程', '任務', '分工', '提醒', '我的']) {
+    await page.locator('.tabs').getByRole('link', { name, exact: true }).click();
+    await page.locator(`.tabs a[aria-current="page"]:has-text("${name}")`).waitFor();
   }
   await ctx.close();
 });
@@ -97,17 +139,17 @@ test('五個分頁都在，點了會切換', async () => {
 test('手機上字夠大（≥16px）、按鈕夠大（≥44px）', async () => {
   const { ctx, page } = await phone();
   await page.addInitScript(() => localStorage.setItem('xiangban-me', '魏辰安'));
-  await page.goto(base);
-  await page.getByTestId('countdown').waitFor();
+  await page.goto(`${base}/#tasks`);
+  await page.getByTestId('task-list').waitFor();
   const small = await page.evaluate(() => [...document.querySelectorAll('main *, header *')]
     .filter((el) => el.childNodes.length && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))
     .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 14.4) // 標籤與附註最小 0.85rem ≈ 14.45px
     .map((el) => el.textContent.trim().slice(0, 20)));
   assert.deepEqual(small, []);
-  const body = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.update-text')).fontSize));
+  const body = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.task .t')).fontSize));
   assert.ok(body >= 16, `內文 ${body}px`);
-  const tabs = await page.locator('.tabs a').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
-  assert.ok(tabs.every((h) => h >= 44), `分頁高度 ${tabs}`);
+  const big = await page.locator('.tabs a, .task button, .task select').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+  assert.ok(big.every((h) => h >= 44), `按鈕高度 ${big}`);
   const headerH = await page.locator('.bar').evaluate((e) => e.getBoundingClientRect().height);
   assert.ok(headerH < 60, `標題列只能一行（${headerH}px）`);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
