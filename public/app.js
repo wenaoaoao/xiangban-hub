@@ -15,8 +15,11 @@ function fmtDate(s, withYear) {
   const y = withYear || d.getFullYear() !== new Date().getFullYear() ? `${d.getFullYear()}/` : '';
   return `${y}${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）`;
 }
+// 「已確定／已完成」而且有日期：一律顯示真正的日期，不再用「不確定」的文字
+const SURE = ['已確定', '已完成'];
+const fuzzyText = (e) => (e.dateText && !(e.date && SURE.includes(e.status)) ? e.dateText : '');
 function eventWhen(e) {
-  if (e.dateText) return e.dateText;
+  if (fuzzyText(e)) return e.dateText;
   if (e.endDate && e.endDate !== e.date) return `${fmtDate(e.date)} – ${fmtDate(e.endDate).replace(/^\d{4}\//, '')}`;
   return fmtDate(e.date);
 }
@@ -132,7 +135,7 @@ function taskCard(x) {
 // ---------- 我的 ----------
 function nextEvent(t) {
   return DB.events
-    .filter((e) => e.date && e.date >= t && !e.dateText && e.status !== '已完成' && e.status !== '推估')
+    .filter((e) => e.date && e.date >= t && !fuzzyText(e) && e.status !== '已完成' && e.status !== '推估')
     .sort((a, b) => a.date.localeCompare(b.date))[0];
 }
 function viewMe() {
@@ -259,6 +262,11 @@ $('#form').addEventListener('submit', async (ev) => {
   const { col, id } = form.dataset;
   const old = id ? DB[col].find((x) => x.id === id) : null;
   if (col === 'events' && data.endDate && data.date && data.endDate < data.date) return toast('結束日不能早於開始日');
+  if (col === 'events' && data.date && SURE.includes(data.status)) {
+    // 日期確定了：清掉「不確定」的文字；結束日和開始日同一天就不用存
+    data.dateText = '';
+    if (data.endDate === data.date) data.endDate = '';
+  }
   if (col === 'events' && data.endDate && !data.date) return toast('有結束日的話，請也填開始日');
   const btn = $('[type=submit]', form); btn.disabled = true;
   try {
@@ -277,7 +285,7 @@ const statusChip = (s) => `<span class="st st-${esc(s)}">${esc(s)}</span>`;
 function dateBlock(e, withMonth = false) {
   if (!e.date) return '<div class="db"><span class="db-s">未定</span></div>';
   const d = parse(e.date);
-  if (e.dateText) return `<div class="db"><span class="db-s">${esc(e.dateText.replace(/^\d{4}\//, '').replace(/^(\d+)\s+(?=\D)/, '$1 月')).replace(/^(\d+ ?月)(?=\S)/, '$1<br>')}</span></div>`;
+  if (fuzzyText(e)) return `<div class="db"><span class="db-s">${esc(e.dateText.replace(/^\d{4}\//, '').replace(/^(\d+)\s+(?=\D)/, '$1 月')).replace(/^(\d+ ?月)(?=\S)/, '$1<br>')}</span></div>`;
   const end = e.endDate && e.endDate !== e.date ? parse(e.endDate) : null;
   const day = end ? `${d.getDate()}<i>–</i>${end.getMonth() === d.getMonth() ? end.getDate() : `${end.getMonth() + 1}/${end.getDate()}`}` : d.getDate();
   return `<div class="db"><span class="db-n ${end ? 'range' : ''}">${day}</span><span class="db-w">${withMonth ? `${d.getFullYear() !== parse(today()).getFullYear() ? `${d.getFullYear()}/` : ''}${d.getMonth() + 1} 月` : end ? '' : `星期${WEEK[d.getDay()]}`}</span></div>`;
@@ -337,7 +345,7 @@ function openEventForm(ev = null) {
         <label class="field"><span>日期</span><input type="date" name="date" value="${esc(x.date)}"></label>
         <label class="field"><span>結束日（選填）</span><input type="date" name="endDate" value="${esc(x.endDate)}"></label>
       </div>
-      <label class="field"><span>日期還不確定？寫在這裡</span><input type="text" name="dateText" value="${esc(x.dateText)}" maxlength="60" placeholder="例如：12 月下旬、2/20 或 2/21"></label>
+      <label class="field"><span>日期還不確定？寫在這裡<small class="muted">（改成「已確定」後會自動清掉）</small></span><input type="text" name="dateText" value="${esc(x.dateText)}" maxlength="60" placeholder="例如：12 月下旬、2/20 或 2/21"></label>
       <div class="two">
         <label class="field"><span>類型</span><select name="type">${opts(EVENT_TYPES, x.type)}</select></label>
         <label class="field"><span>狀態</span><select name="status">${opts(EVENT_STATUS, x.status)}</select></label>

@@ -399,3 +399,24 @@ test('讀取失敗時顯示原因，選完名字也不會卡在「載入中」',
   await page.getByRole('button', { name: '重新整理' }).waitFor();
   await ctx.close();
 });
+
+test('日程：不確定的日期改成「已確定」後，顯示真正的日期', async () => {
+  const { ctx, page } = await as('劉巧文');
+  await page.goto(`${base}/#schedule`);
+  const list = page.getByTestId('event-list');
+  const row = list.locator('.ev-row', { hasText: '第三次審查會' });
+  assert.equal(await row.locator('.db-s').count(), 1, '一開始是不確定的虛線框');
+  await row.getByText('第三次審查會', { exact: true }).click();
+  const form = page.locator('#form');
+  await form.getByLabel('日期', { exact: true }).fill('2027-01-04');
+  await form.getByLabel('結束日（選填）').fill('2027-01-04');
+  await form.getByLabel('狀態').selectOption('已確定');
+  await form.getByRole('button', { name: '儲存' }).click();
+  await page.getByText('已儲存').waitFor();
+  assert.equal(await row.locator('.db-s').count(), 0, '不再是虛線框');
+  assert.equal(await row.locator('.db-n').innerText(), '4');
+  assert.match(await row.locator('.db-w').innerText(), /星期一/);
+  const e = (await getDb()).events.find((x) => x.title === '第三次審查會');
+  assert.deepEqual([e.date, e.endDate, e.dateText, e.status], ['2027-01-04', '', '', '已確定']);
+  await ctx.close();
+});
