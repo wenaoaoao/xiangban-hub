@@ -1,4 +1,4 @@
-import { MEMBERS, TASK_LEVELS, TASK_KINDS, EVENT_TYPES, EVENT_STATUS } from './config.js';
+import { MEMBERS, TASK_LEVELS, TASK_KINDS, EVENT_TYPES, EVENT_STATUS, FILE_CATEGORIES } from './config.js';
 
 // ---------- 小工具 ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -233,19 +233,26 @@ function openTaskForm(task = null) {
   dlg.showModal();
 }
 $('#form').addEventListener('change', (ev) => {
+  if (ev.target.name === 'file') {
+    const f = ev.target.files[0]; const t = ev.target.form.elements.title;
+    if (f) $('.file-name', ev.target.form).textContent = `${f.name}・${fmtSize(f.size)}`;
+    if (f && !t.value.trim()) t.value = f.name.replace(/\.[^.]+$/, '');
+    if (f && f.size > MAX_MB * 1024 * 1024) toast(`檔案超過 ${MAX_MB} MB，請壓縮或改貼雲端連結`);
+  }
   if (ev.target.name === 'kind') $('[data-decision]', $('#form')).hidden = ev.target.value !== '待決定';
 });
 $('#form').addEventListener('click', async (ev) => {
   if (ev.target.closest('[data-close]')) return $('#form').close();
   if (ev.target.closest('[data-delete]')) {
     const { col, id } = $('form', $('#form')).dataset;
-    if (!confirm(`確定要刪除這個${col === 'events' ? '日程' : '任務'}嗎？刪除後無法復原。`)) return;
+    if (!confirm(col === 'files' ? '確定要刪除這筆資料嗎？上傳的檔案會一起刪除，無法復原。' : `確定要刪除這個${col === 'events' ? '日程' : '任務'}嗎？刪除後無法復原。`)) return;
     try { await remove(col, id); $('#form').close(); toast('已刪除'); render(); } catch (e) { toast(e.message); }
   }
 });
 $('#form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const form = ev.target;
+  if (form.dataset.col === 'files') return submitFileForm(form);
   const data = Object.fromEntries(new FormData(form));
   if (!data.title.trim()) return toast('請填寫標題');
   const { col, id } = form.dataset;
@@ -622,20 +629,182 @@ $('#chat-form').addEventListener('submit', async (ev) => {
 });
 // 對話開著時，每 15 秒看一次有沒有新訊息
 setInterval(() => { if ($('#chat').open && document.visibilityState === 'visible') refresh(true); }, 15000);
+
+// ---------- 資料庫 ----------
+const MAX_MB = 100; // 和 api/upload.js 一致
+let fileCat = '全部';
+const fmtSize = (n) => (!n ? '' : n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`);
+const fileUrl = (a, dl) => `/api/file?p=${encodeURIComponent(a.pathname)}${dl ? `&dl=1&name=${encodeURIComponent(a.name || '')}` : ''}`;
+const canPreview = (a) => /^(image\/(png|jpeg|gif|webp)|application\/pdf|audio\/|video\/)/.test(a?.contentType || '');
+function kindOf(f) {
+  const a = f.attachment; const t = a?.contentType || ''; const ext = (a?.name || '').split('.').pop().toLowerCase();
+  if (!a) return f.link ? ['連結', 'k-link'] : ['筆記', 'k-note'];
+  if (t === 'application/pdf') return ['PDF', 'k-pdf'];
+  if (t.startsWith('image/') || ['heic', 'ai', 'psd', 'svg'].includes(ext)) return ['圖', 'k-img'];
+  if (t.startsWith('audio/')) return ['音', 'k-av'];
+  if (t.startsWith('video/') || ['mov'].includes(ext)) return ['影', 'k-av'];
+  if (['ppt', 'pptx', 'key'].includes(ext)) return ['簡報', 'k-doc'];
+  if (['doc', 'docx', 'pages', 'txt'].includes(ext)) return ['文件', 'k-doc'];
+  if (['xls', 'xlsx', 'csv', 'numbers'].includes(ext)) return ['表格', 'k-doc'];
+  if (['zip', 'rar', '7z'].includes(ext)) return ['壓縮', 'k-doc'];
+  return [ext.toUpperCase().slice(0, 4) || '檔', 'k-doc'];
+}
+
+function viewFiles() {
+  const all = [...(DB.files || [])].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+  const count = (c) => (c === '全部' ? all.length : all.filter((f) => f.category === c).length);
+  const list = fileCat === '全部' ? all : all.filter((f) => f.category === fileCat);
+  const chips = ['全部', ...FILE_CATEGORIES].map((c) => `<button type="button" data-file-cat="${c}" aria-pressed="${c === fileCat}">${c} ${count(c)}</button>`).join('');
+  const rows = list.map((f) => {
+    const [k, cls] = kindOf(f);
+    const a = f.attachment;
+    const acts = [
+      a ? `<a class="pill dark" href="${fileUrl(a, true)}" download>下載</a>` : '',
+      a && canPreview(a) ? `<a class="pill" href="${fileUrl(a)}" target="_blank" rel="noopener">開啟</a>` : '',
+      f.link ? `<a class="pill ${a ? '' : 'dark'}" href="${esc(f.link)}" target="_blank" rel="noopener noreferrer">開啟連結</a>` : '',
+    ].join('');
+    return `<li class="fl">
+      <span class="kind ${cls}" aria-hidden="true">${esc(k)}</span>
+      <div class="body">
+        <div class="t" data-edit-file="${esc(f.id)}" tabindex="0" role="button">${esc(f.title)}</div>
+        <div class="sub"><span>${esc(f.category)}</span>${a ? `<span>${esc(fmtSize(a.size))}</span>` : ''}${f.author ? `<span>${esc(short(f.author))}</span>` : ''}<span>${esc(fmtDate(ymd(new Date(f.updatedAt || f.createdAt))))}</span></div>
+        ${f.note ? `<p class="fl-note">${esc(f.note).replace(/\n/g, '<br>')}</p>` : ''}
+        ${acts ? `<div class="fl-acts">${acts}</div>` : ''}
+      </div>
+    </li>`;
+  }).join('');
+  return `
+    <div class="sec"><h2>資料庫</h2><button class="pill dark" type="button" data-new-file>＋ 上傳</button></div>
+    <div class="chips scroll" role="group" aria-label="分類">${chips}</div>
+    ${list.length ? `<ul class="list panel" data-testid="file-list">${rows}</ul>` : `<div class="panel empty" data-testid="file-list">這個分類還沒有東西。</div>`}
+    <div class="sec"><h2>匯出全部資料</h2></div>
+    <div class="panel export">
+      <p>定期下載一份備份比較安心。JSON 是完整備份；CSV 可以用 Excel 或 Google 試算表打開。</p>
+      <div class="ex-btns">
+        <button class="pill dark" type="button" data-export="json">全部（JSON）</button>
+        <button class="pill" type="button" data-export="events">日程 CSV</button>
+        <button class="pill" type="button" data-export="tasks">任務 CSV</button>
+        <button class="pill" type="button" data-export="files">資料庫清單 CSV</button>
+        <button class="pill" type="button" data-export="messages">私訊 CSV</button>
+      </div>
+      <p class="muted small">上傳的檔案本身不在匯出檔裡，請在上面逐一下載。</p>
+    </div>`;
+}
+
+function openFileForm(f = null) {
+  const x = f || { title: '', category: fileCat === '全部' ? '其他' : fileCat, link: '', note: '', attachment: null };
+  const a = x.attachment;
+  const dlg = $('#form');
+  dlg.innerHTML = `<form data-col="files" data-id="${esc(x.id || '')}" novalidate>
+    <h2 id="form-title">${f ? '編輯資料' : '上傳／新增資料'}</h2>
+    <label class="field"><span>檔案${a ? '（選新檔案會取代舊的）' : ''}</span>
+      ${a ? `<span class="cur-file">目前：${esc(a.name)}・${esc(fmtSize(a.size))}</span>` : ''}
+      <span class="file-pick"><input type="file" name="file" class="file-in" aria-label="選擇檔案"><span class="pill dark" aria-hidden="true">選擇檔案</span><span class="file-name">${a ? '換一個檔案' : '還沒選檔案（最大 100 MB）'}</span></span></label>
+    <label class="field"><span>名稱 <em>必填</em></span><input type="text" name="title" value="${esc(x.title)}" maxlength="200"></label>
+    <label class="field"><span>分類</span><select name="category">${FILE_CATEGORIES.map((c) => `<option ${c === x.category ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+    <label class="field"><span>或貼上連結（雲端硬碟、Canva…）</span><input type="text" name="link" inputmode="url" value="${esc(x.link)}" placeholder="https://"></label>
+    <label class="field"><span>備註</span><textarea name="note" maxlength="1000">${esc(x.note)}</textarea></label>
+    <div class="up-prog" hidden><progress max="100" value="0"></progress><span>上傳中 0%</span></div>
+    <div class="form-acts">${f ? '<button class="pill danger" type="button" data-delete>刪除</button>' : ''}<span class="grow"></span>
+      <button class="pill" type="button" data-close>取消</button><button class="pill dark" type="submit">${f ? '儲存' : '上傳'}</button></div>
+  </form>`;
+  dlg.showModal();
+}
+
+function uploadLocal(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/__local/upload?name=${encodeURIComponent(file.name)}`);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
+    xhr.onload = () => (xhr.status === 200 ? resolve(JSON.parse(xhr.responseText)) : reject(new Error('上傳失敗')));
+    xhr.onerror = () => reject(new Error('上傳失敗，請檢查網路'));
+    xhr.send(file);
+  });
+}
+async function uploadFile(file, onProgress) {
+  if (DB.mode !== 'cloud') {
+    const r = await uploadLocal(file, onProgress);
+    return { pathname: r.pathname, contentType: r.contentType };
+  }
+  const { upload } = await import('./vendor/blob-client.js');
+  const safe = file.name.replace(/[\\/?#%]/g, '_');
+  const r = await upload(`files/${safe}`, file, {
+    access: 'private', handleUploadUrl: '/api/upload', multipart: file.size > 8 * 1024 * 1024,
+    onUploadProgress: (e) => onProgress(Math.round(e.percentage)),
+  });
+  return { pathname: r.pathname, contentType: r.contentType || file.type };
+}
+
+async function submitFileForm(form) {
+  const data = Object.fromEntries(new FormData(form));
+  const file = form.elements.file.files[0];
+  const title = data.title.trim() || (file ? file.name.replace(/\.[^.]+$/, '') : '');
+  if (!title) return toast('請填寫名稱，或選一個檔案');
+  let link = data.link.trim();
+  if (link && !/^https?:\/\//i.test(link)) link = `https://${link}`;
+  if (file && file.size > MAX_MB * 1024 * 1024) return toast(`檔案超過 ${MAX_MB} MB，請壓縮或改貼雲端連結`);
+  const { id } = form.dataset;
+  const old = id ? DB.files.find((x) => x.id === id) : null;
+  form.querySelectorAll('button, input, select, textarea').forEach((el) => { el.disabled = true; });
+  const prog = $('.up-prog', form);
+  try {
+    let attachment = old?.attachment || null;
+    if (file) {
+      prog.hidden = false;
+      const r = await uploadFile(file, (pct) => { $('progress', prog).value = pct; $('span', prog).textContent = `上傳中 ${pct}%`; });
+      attachment = { pathname: r.pathname, name: file.name, size: file.size, contentType: r.contentType || file.type || '' };
+    }
+    await save('files', { ...(old || {}), title, category: data.category, link, note: data.note, attachment });
+    $('#form').close(); toast(id ? '已儲存' : '已上傳'); render();
+  } catch (e) {
+    toast(e.message || '上傳失敗');
+    form.querySelectorAll('button, input, select, textarea').forEach((el) => { el.disabled = false; });
+    prog.hidden = true;
+  }
+}
+
+// ---------- 匯出 ----------
+const csvCell = (v) => { const t = v == null ? '' : String(v); return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+const CSV_COLS = {
+  events: [['title', '事項'], ['date', '日期'], ['endDate', '結束日'], ['dateText', '日期說明'], ['type', '類型'], ['status', '狀態'], ['note', '備註']],
+  tasks: [['title', '標題'], ['kind', '種類'], ['level', '分級'], ['assignee', '負責人'], ['due', '截止日'], ['status', '狀態'], ['note', '備註'], ['options', '選項'], ['result', '決定結果'], ['author', '新增者']],
+  files: [['title', '名稱'], ['category', '分類'], ['link', '連結'], [(f) => f.attachment?.name || '', '檔名'], [(f) => fmtSize(f.attachment?.size), '大小'], ['note', '備註'], ['author', '新增者']],
+  messages: [['createdAt', '時間'], ['from', '寄件人'], ['to', '收件人'], ['text', '內容']],
+};
+// 檔名用英文：有些瀏覽器會把中文檔名改成 download
+const NAMES = { events: 'schedule', tasks: 'tasks', files: 'files', messages: 'messages' };
+function downloadText(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function exportData(what) {
+  const stamp = today();
+  if (what === 'json') {
+    const { mode, ...data } = DB;
+    return downloadText(`xiangban-backup-${stamp}.json`, JSON.stringify({ exportedAt: new Date().toISOString(), ...data }, null, 2), 'application/json');
+  }
+  const cols = CSV_COLS[what];
+  const rows = [cols.map(([, h]) => h), ...(DB[what] || []).map((x) => cols.map(([k]) => (typeof k === 'function' ? k(x) : x[k])))];
+  // 開頭加 BOM，Excel 打開中文才不會亂碼
+  downloadText(`xiangban-${NAMES[what]}-${stamp}.csv`, `﻿${rows.map((r) => r.map(csvCell).join(',')).join('\r\n')}`, 'text/csv;charset=utf-8');
+}
 // ---------- 分頁 ----------
 const VIEWS = {
   me: viewMe,
   schedule: viewSchedule,
   tasks: viewTasks,
   team: viewTeam,
+  files: viewFiles,
   alerts: viewAlerts,
 };
 
 function render() {
   const tab = location.hash.slice(1).split('?')[0];
   const name = VIEWS[tab] ? tab : 'me';
-  document.querySelectorAll('.tabs a').forEach((a) => a.removeAttribute('aria-current'));
-  $(`.tabs a[data-tab="${name}"]`).setAttribute('aria-current', 'page');
+  document.querySelectorAll('.tabs a, .hd-link').forEach((a) => a.removeAttribute('aria-current'));
+  $(`[data-tab="${name}"]`).setAttribute('aria-current', 'page');
   $('#view').innerHTML = DB && getMe() ? VIEWS[name]() : '<p class="loading">載入中…</p>';
   updateBadge();
 }
@@ -671,6 +840,13 @@ $('#view').addEventListener('click', (ev) => {
   if (op) return openRef(op.dataset.open);
   const ch = ev.target.closest('[data-chat]');
   if (ch) return openChat(ch.dataset.chat);
+  const fc = ev.target.closest('[data-file-cat]');
+  if (fc) { fileCat = fc.dataset.fileCat; return render(); }
+  if (ev.target.closest('[data-new-file]')) return openFileForm();
+  const ef = ev.target.closest('[data-edit-file]');
+  if (ef) return openFileForm(DB.files.find((x) => x.id === ef.dataset.editFile));
+  const ex = ev.target.closest('[data-export]');
+  if (ex) return exportData(ex.dataset.export);
   const sc = ev.target.closest('[data-edit-scope]');
   if (sc) return openScopeForm(sc.dataset.editScope);
 });
@@ -687,6 +863,8 @@ $('#view').addEventListener('keydown', (ev) => {
   if (ee && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); openEventForm(DB.events.find((x) => x.id === ee.dataset.editEvent)); }
   const op = ev.target.closest('[data-open]');
   if (op && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); openRef(op.dataset.open); }
+  const ef = ev.target.closest('[data-edit-file]');
+  if (ef && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); openFileForm(DB.files.find((x) => x.id === ef.dataset.editFile)); }
 });
 $('#view').addEventListener('submit', async (ev) => {
   if (!ev.target.matches('[data-quick]')) return;

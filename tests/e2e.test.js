@@ -330,3 +330,62 @@ test('分工：負責範圍可編輯（預設待補），點頭貼可以私訊�
   assert.equal(db.activity.filter((x) => x.refCol === 'messages').length, 0, '私訊不會出現在公開動態');
   await a.ctx.close(); await b.ctx.close();
 });
+
+test('資料庫：上傳 25MB 檔案、分類、下載、刪除；匯出 JSON 與 CSV', async () => {
+  const { ctx, page } = await as('魏辰安');
+  await page.getByRole('link', { name: '資料庫' }).click();
+  await page.getByTestId('file-list').waitFor();
+  // 種子：合作單位 2 筆
+  await page.getByRole('button', { name: '合作單位 2' }).click();
+  await page.getByTestId('file-list').getByText('老五老基金會石岡日照中心').waitFor();
+
+  // 上傳 25MB（名稱自動帶入檔名）
+  const big = Buffer.alloc(25 * 1024 * 1024, 7);
+  await page.getByRole('button', { name: '＋ 上傳' }).click();
+  const form = page.locator('#form');
+  await form.locator('input[type=file]').setInputFiles({ name: '第一次訪談錄音.m4a', mimeType: 'audio/mp4', buffer: big });
+  assert.equal(await form.getByLabel('名稱').inputValue(), '第一次訪談錄音');
+  await form.getByLabel('分類').selectOption('訪談');
+  await form.getByRole('button', { name: '上傳' }).click();
+  await page.getByText('已上傳').waitFor();
+  await page.getByRole('button', { name: '訪談 1' }).click();
+  const row = page.getByTestId('file-list').locator('.fl', { hasText: '第一次訪談錄音' });
+  assert.match(await row.innerText(), /25 MB/);
+
+  // 下載：內容一樣大、會下載成原檔名
+  const href = await row.getByRole('link', { name: '下載' }).getAttribute('href');
+  const res = await fetch(base + href);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-disposition'), /attachment; filename\*=UTF-8''%E7%AC%AC/);
+  assert.equal((await res.arrayBuffer()).byteLength, big.length);
+
+  // 只貼連結也可以；沒有 https:// 會自動補上
+  await page.getByRole('button', { name: '＋ 上傳' }).click();
+  await form.getByLabel('名稱').fill('期中簡報');
+  await form.getByLabel('分類').selectOption('簡報');
+  await form.getByLabel(/貼上連結/).fill('www.canva.com/design/abc');
+  await form.getByRole('button', { name: '上傳' }).click();
+  await page.getByText('已上傳').waitFor();
+  const db = await getDb();
+  assert.equal(db.files.find((f) => f.title === '期中簡報').link, 'https://www.canva.com/design/abc');
+
+  // 匯出
+  await page.getByRole('button', { name: '全部 4' }).click();
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '全部（JSON）' }).click()]);
+  assert.equal(dl.suggestedFilename(), 'xiangban-backup-2026-12-04.json');
+  const backup = JSON.parse(await (await import('node:fs/promises')).readFile(await dl.path(), 'utf8'));
+  assert.ok(backup.events.length >= 21 && backup.tasks.length >= 11 && backup.files.length === 4);
+  const [csv] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '任務 CSV' }).click()]);
+  const text = await (await import('node:fs/promises')).readFile(await csv.path(), 'utf8');
+  assert.equal(csv.suggestedFilename(), 'xiangban-tasks-2026-12-04.csv');
+  assert.ok(text.startsWith('﻿標題,種類,分級,負責人,截止日,狀態'), 'Excel 用的 BOM 和中文欄名');
+  assert.match(text, /各項工作的負責人（分工表）/);
+
+  // 刪除：檔案一起刪掉
+  page.once('dialog', (d) => d.accept());
+  await page.getByTestId('file-list').getByText('第一次訪談錄音').click();
+  await form.getByRole('button', { name: '刪除' }).click();
+  await page.getByText('已刪除').waitFor();
+  assert.equal((await fetch(base + href)).status, 404);
+  await ctx.close();
+});

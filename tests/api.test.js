@@ -108,3 +108,10 @@ test('私訊：要有內容，欄位會清理', async () => {
   assert.equal(ok.body.item.hack, undefined);
   assert.deepEqual(ok.body.activity, []);
 });
+
+test('資料庫連結只收 http(s) 網址', async () => {
+  const bad = await post({ action: 'save', col: 'files', item: { title: 'x', link: 'javascript:alert(1)' } });
+  assert.equal(bad.body.item.link, '');
+  const ok = await post({ action: 'save', col: 'files', item: { title: 'y', link: 'https://example.com/a' } });
+  assert.equal(ok.body.item.link, 'https://example.com/a');
+});
