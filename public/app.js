@@ -96,7 +96,7 @@ function taskCard(x, { mine = false } = {}) {
       <select data-assign="${esc(x.id)}" aria-label="分配給：${esc(x.title)}">${memberOptions(x.assignee, x.assignee ? '取消分配' : '分配給…')}</select>
     </div>`;
   }
-  return `<li class="card task bar-${esc(x.level)} ${done ? 'done' : ''}" data-task="${esc(x.id)}">
+  return `<li class="task bar-${esc(x.level)} ${done ? 'done' : ''}" data-task="${esc(x.id)}">
     <div class="top-row">
       <input class="check" type="checkbox" data-done="${esc(x.id)}" ${done ? 'checked' : ''} aria-label="完成：${esc(x.title)}">
       <div class="body">
@@ -122,17 +122,22 @@ function viewMe() {
   const ev = nextEvent(t);
   const d = ev && daysBetween(t, ev.date);
   return `
-    <p class="hello">${esc(me)}，${open.length ? `你有 ${open.length} 件待辦` : '你目前沒有待辦'}
-      <small>${unassigned ? `還有 <a href="#tasks">${unassigned} 件任務沒人認領 →</a>` : '所有任務都有人負責了'}</small></p>
-    ${ev ? `<a class="card mini-next" href="#schedule" data-testid="next-event">
-      <span class="n">${d === 0 ? '今天' : `${d}<small>天後</small>`}</span>
-      <span><span class="t">${esc(ev.title)}</span><br><span class="muted">${esc(fmtDate(ev.date))}</span></span></a>` : ''}
+    <section class="intro">
+      <p class="eyebrow">${esc(me)}</p>
+      <p class="hello">${open.length ? `你有 <b class="num">${open.length}</b> 件待辦` : '目前沒有待辦'}</p>
+      <p class="intro-sub">${unassigned ? `<a href="#tasks">${unassigned} 件任務還沒人認領</a>` : '所有任務都有人負責了'}</p>
+    </section>
+    ${ev ? `<a class="next" href="#schedule" data-testid="next-event">
+      <span class="eyebrow">下一個日期</span>
+      <span class="next-row"><span class="n">${d === 0 ? '今天' : `${d}<small>天後</small>`}</span>
+      <span class="next-t"><span class="t">${esc(ev.title)}</span><span class="muted">${esc(fmtDate(ev.date))}</span></span></span></a>` : ''}
+    <h2 class="label">我的待辦</h2>
     <form class="quick" data-quick>
       <input type="text" name="title" placeholder="新增一件我的待辦" aria-label="新增一件我的待辦" maxlength="300">
       <button class="btn primary" type="submit">新增</button>
     </form>
     ${open.length ? `<ul class="list task-list" data-testid="my-tasks">${open.map((x) => taskCard(x, { mine: true })).join('')}</ul>`
-      : `<div class="card empty" data-testid="my-tasks">沒有待辦。可以到 <a href="#tasks">任務</a> 認領一件。</div>`}
+      : `<div class="empty" data-testid="my-tasks">沒有待辦。可以到 <a href="#tasks">任務</a> 認領一件。</div>`}
     ${done.length ? `<details class="done-box"><summary>已完成（${done.length}）</summary>
       <ul class="list task-list">${done.map((x) => taskCard(x, { mine: true })).join('')}</ul></details>` : ''}`;
 }
@@ -149,11 +154,11 @@ function viewTasks() {
   const [, , fn] = FILTERS.find(([k]) => k === taskFilter);
   const list = DB.tasks.filter(fn).sort(taskFilter === 'done' ? (a, b) => b.updatedAt.localeCompare(a.updatedAt) : byPriority);
   return `
+    <div class="head-row"><h2 class="label">全部任務</h2><button class="btn primary" type="button" data-new-task>＋ 新增任務</button></div>
     <div class="seg" role="group" aria-label="篩選">${seg}</div>
     ${list.length ? `<ul class="list task-list" data-testid="task-list">${list.map((x) => taskCard(x)).join('')}</ul>`
-      : `<div class="card empty" data-testid="task-list">${taskFilter === 'open-unassigned' ? '所有任務都有人認領了 🎉' : '沒有任務。'}</div>`}
-    <div class="fab-space"></div>
-    <button class="btn primary fab" type="button" data-new-task>＋ 新增任務</button>`;
+      : `<div class="empty" data-testid="task-list">${taskFilter === 'open-unassigned' ? '所有任務都有人認領了' : '沒有任務。'}</div>`}
+`;
 }
 
 // ---------- 任務表單 ----------
@@ -209,7 +214,7 @@ $('#form').addEventListener('submit', async (ev) => {
 });
 
 // ---------- 其他分頁（之後的步驟） ----------
-const PLACEHOLDER = (name) => `<div class="card placeholder"><h2>${name}</h2><p class="muted">這一頁下一步會做好。</p></div>`;
+const PLACEHOLDER = (name) => `<div class="placeholder"><h2 class="label">${name}</h2><p class="muted">這一頁下一步會做好。</p></div>`;
 const VIEWS = {
   me: viewMe,
   schedule: () => PLACEHOLDER('完整日程'),

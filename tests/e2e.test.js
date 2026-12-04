@@ -65,7 +65,7 @@ test('我的：顯示下一個日期，可以快速新增自己的待辦並勾�
   await page.getByRole('button', { name: '新增', exact: true }).click();
   const box = page.getByRole('checkbox', { name: '完成：寫活動流程表' });
   await box.waitFor();
-  assert.match(await page.locator('.hello').innerText(), /你有 1 件待辦/);
+  assert.match(await page.locator('.hello').innerText(), /你有\s*1\s*件待辦/);
   await box.check();
   await page.getByText('完成了！已通知大家').waitFor();
   await page.getByText('已完成（1）').waitFor();
@@ -150,8 +150,8 @@ test('手機上字夠大（≥16px）、按鈕夠大（≥44px）', async () => 
   assert.ok(body >= 16, `內文 ${body}px`);
   const big = await page.locator('.tabs a, .task button, .task select').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
   assert.ok(big.every((h) => h >= 44), `按鈕高度 ${big}`);
-  const headerH = await page.locator('.bar').evaluate((e) => e.getBoundingClientRect().height);
-  assert.ok(headerH < 60, `標題列只能一行（${headerH}px）`);
+  const lines = await page.locator('.brand, .me').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)));
+  assert.ok(lines.every((n) => n < 1.9), `標題列只能一行（${lines}）`);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   assert.equal(overflow, false, '手機上不能左右滑');
   await ctx.close();
