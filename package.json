@@ -1,7 +1,7 @@
 {
   "name": "xiangban-hub",
   "version": "1.0.0",
-  "description": "巷伴團隊進度平台",
+  "description": "時間管理大師：巷伴團隊進度平台",
   "scripts": {
     "dev": "node server.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",

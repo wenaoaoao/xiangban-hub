@@ -34,17 +34,17 @@ test('第一次進入要選名字，之後記住，可以換人', async () => {
   await page.keyboard.press('Escape');
   assert.ok(await dlg.isVisible());
   await dlg.getByRole('button', { name: '劉巧文' }).click();
-  await page.getByText('我是 劉巧文').waitFor();
+  await page.getByRole('button', { name: '切換身分' }).getByText('劉巧文').waitFor();
   // 重新整理後不會再問
   await page.reload();
-  await page.getByText('我是 劉巧文').waitFor();
+  await page.getByRole('button', { name: '切換身分' }).getByText('劉巧文').waitFor();
   assert.equal(await dlg.isVisible(), false);
   // 換人
   await page.getByRole('button', { name: '切換身分' }).click();
   await dlg.getByRole('button', { name: '宋昀芹' }).click();
-  await page.getByText('我是 宋昀芹').waitFor();
+  await page.getByRole('button', { name: '切換身分' }).getByText('宋昀芹').waitFor();
   await page.reload();
-  await page.getByText('我是 宋昀芹').waitFor();
+  await page.getByRole('button', { name: '切換身分' }).getByText('宋昀芹').waitFor();
   await ctx.close();
 });
 
@@ -108,6 +108,8 @@ test('手機上字夠大（≥16px）、按鈕夠大（≥44px）', async () => 
   assert.ok(body >= 16, `內文 ${body}px`);
   const tabs = await page.locator('.tabs a').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
   assert.ok(tabs.every((h) => h >= 44), `分頁高度 ${tabs}`);
+  const headerH = await page.locator('.bar').evaluate((e) => e.getBoundingClientRect().height);
+  assert.ok(headerH < 60, `標題列只能一行（${headerH}px）`);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   assert.equal(overflow, false, '手機上不能左右滑');
   await ctx.close();

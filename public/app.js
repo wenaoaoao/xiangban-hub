@@ -47,7 +47,7 @@ const ME_KEY = 'xiangban-me';
 const getMe = () => localStorage.getItem(ME_KEY) || '';
 function renderMe() {
   const me = getMe();
-  $('#me-btn').innerHTML = me ? `我是 <b>${esc(me)}</b> · 換人` : '選擇我是誰';
+  $('#me-btn').innerHTML = me ? `<b>${esc(me)}</b> · 換人` : '選擇我是誰';
 }
 function askWho() {
   const dlg = $('#who');

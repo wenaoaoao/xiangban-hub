@@ -65,5 +65,5 @@ export function createServer() {
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
   const port = Number(process.env.PORT || 3000);
-  createServer().listen(port, () => console.log(`巷伴團隊平台（本機）：http://localhost:${port}`));
+  createServer().listen(port, () => console.log(`時間管理大師（本機）：http://localhost:${port}`));
 }
