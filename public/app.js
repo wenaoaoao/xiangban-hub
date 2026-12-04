@@ -63,10 +63,11 @@ let DB = null;
 async function api(method, body) {
   const res = await fetch('/api/data', { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || '連線失敗，請稍後再試');
+  if (!res.ok) throw Object.assign(new Error(data.error || '連線失敗，請稍後再試'), { detail: data.detail || '' });
   return data;
 }
-async function load() { DB = await api('GET'); }
+let loadError = '';
+async function load() { DB = await api('GET'); loadError = ''; }
 async function remove(col, id) {
   await api('POST', { action: 'delete', col, id });
   DB[col] = DB[col].filter((x) => x.id !== id);
@@ -828,7 +829,9 @@ function render() {
   const name = VIEWS[tab] ? tab : 'me';
   document.querySelectorAll('.tabs a, .hd-link').forEach((a) => a.removeAttribute('aria-current'));
   $(`[data-tab="${name}"]`).setAttribute('aria-current', 'page');
-  $('#view').innerHTML = DB && getMe() ? VIEWS[name]() : '<p class="loading">載入中…</p>';
+  $('#view').innerHTML = DB && getMe() ? VIEWS[name]()
+    : loadError ? `<div class="panel empty load-err"><p>${esc(loadError)}</p><button class="pill dark" type="button" onclick="location.reload()">重新整理</button></div>`
+      : '<p class="loading">載入中…</p>';
   updateBadge();
 }
 
@@ -906,4 +909,7 @@ renderMe();
 if (!getMe()) askWho();
 render();
 lastFetch = performance.now();
-load().then(afterLoad).catch((e) => { $('#view').innerHTML = `<div class="panel empty">${esc(e.message)}　<button class="pill dark" onclick="location.reload()">重新整理</button></div>`; });
+load().then(afterLoad).catch((e) => {
+  loadError = e.message === 'Failed to fetch' ? '連不上網路，請檢查網路後重新整理。' : `${e.message}${e.detail ? `（${e.detail}）` : ''}`;
+  render();
+});

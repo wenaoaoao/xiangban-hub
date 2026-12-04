@@ -124,3 +124,12 @@ test('記錄本月雲端寫入次數（大檔上傳算多次）', async () => {
   assert.match(db.usage.month, /^\d{4}-\d{2}$/);
   assert.equal(db.usage.writes - before, 1 + (1 + 4 + 2), '25MB 分 4 段：開始＋4 段＋結束，再加存檔一次');
 });
+
+test('在 Vercel 上沒設定 Blob：回傳清楚的設定說明（503）', async () => {
+  process.env.VERCEL = '1';
+  try {
+    const res = await data.GET();
+    assert.equal(res.status, 503);
+    assert.match((await res.json()).error, /Storage 建立 Blob/);
+  } finally { delete process.env.VERCEL; }
+});

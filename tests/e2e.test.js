@@ -389,3 +389,13 @@ test('資料庫：上傳 25MB 檔案、分類、下載、刪除；匯出 JSON �
   assert.equal((await fetch(base + href)).status, 404);
   await ctx.close();
 });
+
+test('讀取失敗時顯示原因，選完名字也不會卡在「載入中」', async () => {
+  const { ctx, page } = await phone();
+  await page.route('**/api/data', (r) => r.fulfill({ status: 503, json: { error: '雲端儲存還沒設定好：測試' } }));
+  await page.goto(base);
+  await page.getByRole('dialog').getByRole('button', { name: '劉巧文' }).click();
+  await page.getByText('雲端儲存還沒設定好：測試').waitFor();
+  await page.getByRole('button', { name: '重新整理' }).waitFor();
+  await ctx.close();
+});

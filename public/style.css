@@ -327,3 +327,5 @@ main > .sec:first-child, main > :first-child .sec:first-child { margin-top: 1rem
 .usage p { margin-top: .6rem; color: var(--muted); }
 .usage.warn i::after { background: var(--red); }
 .usage.warn b { color: var(--red-ink); }
+.load-err { display: grid; gap: .9rem; justify-items: start; color: var(--ink); }
+.load-err p { overflow-wrap: anywhere; }

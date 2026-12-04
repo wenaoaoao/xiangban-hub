@@ -2,9 +2,15 @@
 // POST /api/data {action:'save', col, item}   → 新增或修改一筆
 // POST /api/data {action:'delete', col, id}   → 刪除一筆（附檔一起刪）
 import crypto from 'node:crypto';
-import { readAll, mutate, deleteFile, isCloud } from '../lib/store.js';
+import { readAll, mutate, deleteFile, isCloud, NotConfigured } from '../lib/store.js';
 import { clean, COLLECTIONS, UserError, MAX_MESSAGES } from '../lib/schema.js';
 import { describeChange, record } from '../lib/activity.js';
+
+const SETUP_HINT = '雲端儲存還沒設定好：請到 Vercel 專案的 Storage 建立 Blob（選 Private、勾選 read-write token），再到 Deployments 按 Redeploy。';
+// 出錯時附上簡短原因，方便排查（不含金鑰）
+const fail = (e, msg) => (e instanceof NotConfigured
+  ? json({ error: SETUP_HINT }, 503)
+  : json({ error: msg, detail: `${e.name}: ${String(e.message).slice(0, 200)}` }, 500));
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
@@ -23,7 +29,7 @@ export async function GET() {
     return json({ events: [], tasks: [], files: [], profiles: [], messages: [], activity: [], ...db, mode: isCloud() ? 'cloud' : 'local' });
   } catch (e) {
     console.error(e);
-    return json({ error: '讀取資料失敗，請稍後再試' }, 500);
+    return fail(e, '讀取資料失敗，請稍後再試');
   }
 }
 
@@ -70,6 +76,6 @@ export async function POST(request) {
   } catch (e) {
     if (e instanceof UserError) return json({ error: e.message }, 400);
     console.error(e);
-    return json({ error: '存檔失敗，請稍後再試' }, 500);
+    return fail(e, '存檔失敗，請稍後再試');
   }
 }
