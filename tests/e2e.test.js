@@ -167,3 +167,55 @@ test('不讓搜尋引擎收錄：每頁 noindex、robots.txt、標頭', async ()
   const apiRes = await fetch(`${base}/api/data`);
   assert.match(apiRes.headers.get('x-robots-tag'), /noindex/);
 });
+
+test('日程：有全部種子資料、可篩選、過去的變淡、可新增編輯刪除', async () => {
+  const { ctx, page } = await as('劉巧文');
+  await page.goto(`${base}/#schedule`);
+  const list = page.getByTestId('event-list');
+  await list.waitFor();
+  // 過去的收在「已經過去的」裡，展開後全部 21 筆種子都看得到（加上前面測試新增的）
+  await page.getByText(/已經過去的 \d+ 筆/).click();
+  for (const title of ['校外展場地租借完成', '第二次審查會', '新一代設計展：正式撤展', '提醒：校外展詳細時間表約此時公告（展前一個月）']) {
+    await list.getByText(title, { exact: true }).waitFor();
+  }
+  const past = list.locator('.ev-row', { hasText: '第一次審查會' });
+  assert.ok(Number(await past.evaluate((e) => getComputedStyle(e).opacity)) < 0.6, '過去的日期變淡');
+  const now = list.locator('.ev-row', { hasText: '依二審意見收斂方向' });
+  assert.match(await now.innerText(), /進行中/);
+  // 篩選：類型＝審查、狀態＝待確認 → 只剩第三次審查會
+  await page.getByRole('button', { name: '審查', exact: true }).click();
+  await page.getByRole('button', { name: '待確認', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="event-list"] .ev-row').length === 1);
+  assert.match(await list.innerText(), /第三次審查會/);
+  await page.getByRole('button', { name: '類型：全部' }).click();
+  await page.getByRole('button', { name: '狀態：全部' }).click();
+  // 新增
+  await page.getByRole('button', { name: '＋ 新增日程' }).click();
+  const dlg = page.getByRole('dialog');
+  await dlg.getByLabel('事項').fill('新北社區試煮湯圓');
+  await dlg.getByLabel('日期', { exact: true }).fill('2026-12-18');
+  await dlg.getByLabel('類型').selectOption('活動');
+  await dlg.getByRole('button', { name: '儲存' }).click();
+  await page.getByText('已新增').waitFor();
+  const row = list.locator('.ev-row', { hasText: '新北社區試煮湯圓' });
+  assert.match(await row.innerText(), /待確認/);
+  // 結束日早於開始日會擋下
+  await row.getByText('新北社區試煮湯圓').click();
+  await dlg.getByLabel('結束日（選填）').fill('2026-12-10');
+  await dlg.getByRole('button', { name: '儲存' }).click();
+  await page.getByText('結束日不能早於開始日').waitFor();
+  await dlg.getByLabel('結束日（選填）').fill('');
+  await dlg.getByLabel('狀態').selectOption('已確定');
+  await dlg.getByRole('button', { name: '儲存' }).click();
+  await page.getByText('已儲存').waitFor();
+  assert.match(await row.innerText(), /已確定/);
+  // 刪除
+  page.once('dialog', (d) => d.accept());
+  await row.getByText('新北社區試煮湯圓').click();
+  await dlg.getByRole('button', { name: '刪除' }).click();
+  await page.getByText('已刪除').waitFor();
+  const db = await getDb();
+  assert.ok(!db.events.some((e) => e.title === '新北社區試煮湯圓'));
+  assert.ok(db.activity.some((a) => a.type === 'event_new' && a.title === '新北社區試煮湯圓' && a.actor === '劉巧文'), '新增日程會留下提醒紀錄');
+  await ctx.close();
+});

@@ -1,4 +1,4 @@
-import { MEMBERS, TASK_LEVELS, TASK_KINDS } from './config.js';
+import { MEMBERS, TASK_LEVELS, TASK_KINDS, EVENT_TYPES, EVENT_STATUS } from './config.js';
 
 // ---------- 小工具 ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -207,7 +207,7 @@ function openTaskForm(task = null) {
   const x = task || { title: '', level: '一般', kind: '任務', assignee: '', due: '', note: '', options: '', result: '' };
   const dlg = $('#form');
   dlg.innerHTML = `
-    <form method="dialog" data-task-form="${esc(x.id || '')}">
+    <form method="dialog" data-col="tasks" data-id="${esc(x.id || '')}">
       <h2 id="form-title">${task ? '編輯任務' : '新增任務'}</h2>
       <label class="field"><span>標題 <em>必填</em></span><input type="text" name="title" value="${esc(x.title)}" maxlength="300" required></label>
       <fieldset class="lv-pick"><legend>分級</legend>
@@ -235,9 +235,9 @@ $('#form').addEventListener('change', (ev) => {
 $('#form').addEventListener('click', async (ev) => {
   if (ev.target.closest('[data-close]')) return $('#form').close();
   if (ev.target.closest('[data-delete]')) {
-    const id = $('[data-task-form]', $('#form')).dataset.taskForm;
-    if (!confirm('確定要刪除這個任務嗎？刪除後無法復原。')) return;
-    try { await remove('tasks', id); $('#form').close(); toast('已刪除'); render(); } catch (e) { toast(e.message); }
+    const { col, id } = $('form', $('#form')).dataset;
+    if (!confirm(`確定要刪除這個${col === 'events' ? '日程' : '任務'}嗎？刪除後無法復原。`)) return;
+    try { await remove(col, id); $('#form').close(); toast('已刪除'); render(); } catch (e) { toast(e.message); }
   }
 });
 $('#form').addEventListener('submit', async (ev) => {
@@ -245,20 +245,107 @@ $('#form').addEventListener('submit', async (ev) => {
   const form = ev.target;
   const data = Object.fromEntries(new FormData(form));
   if (!data.title.trim()) return toast('請填寫標題');
-  const id = form.dataset.taskForm;
-  const old = id ? DB.tasks.find((x) => x.id === id) : null;
+  const { col, id } = form.dataset;
+  const old = id ? DB[col].find((x) => x.id === id) : null;
+  if (col === 'events' && data.endDate && data.date && data.endDate < data.date) return toast('結束日不能早於開始日');
+  if (col === 'events' && data.endDate && !data.date) return toast('有結束日的話，請也填開始日');
   const btn = $('[type=submit]', form); btn.disabled = true;
   try {
-    await save('tasks', { ...(old || {}), ...data });
+    await save(col, { ...(old || {}), ...data });
     $('#form').close(); toast(id ? '已儲存' : '已新增'); render();
   } catch (e) { toast(e.message); btn.disabled = false; }
 });
+
+// ---------- 完整日程 ----------
+let evType = '全部';
+let evStatus = '全部';
+const isPast = (e, t) => Boolean(e.date) && (e.endDate || e.date) < t;
+const isNow = (e, t) => Boolean(e.date && e.endDate) && e.date <= t && e.endDate >= t;
+const statusChip = (s) => `<span class="st st-${esc(s)}">${esc(s)}</span>`;
+
+function dateBlock(e, withMonth = false) {
+  if (!e.date) return '<div class="db"><span class="db-s">未定</span></div>';
+  const d = parse(e.date);
+  if (e.dateText) return `<div class="db"><span class="db-s">${esc(e.dateText.replace(/^\d{4}\//, '').replace(/^(\d+)\s+(?=\D)/, '$1 月'))}</span></div>`;
+  const end = e.endDate && e.endDate !== e.date ? parse(e.endDate) : null;
+  const day = end ? `${d.getDate()}<i>–</i>${end.getMonth() === d.getMonth() ? end.getDate() : `${end.getMonth() + 1}/${end.getDate()}`}` : d.getDate();
+  return `<div class="db"><span class="db-n ${end ? 'range' : ''}">${day}</span><span class="db-w">${withMonth ? `${d.getFullYear() !== parse(today()).getFullYear() ? `${d.getFullYear()}/` : ''}${d.getMonth() + 1} 月` : end ? '' : `星期${WEEK[d.getDay()]}`}</span></div>`;
+}
+function eventRow(e, t, withMonth = false) {
+  const now = isNow(e, t);
+  return `<li class="ev-row ${isPast(e, t) ? 'past' : ''} ${now ? 'now' : ''}" data-event="${esc(e.id)}">
+    ${dateBlock(e, withMonth)}
+    <div class="body">
+      <div class="t" data-edit-event="${esc(e.id)}" role="button" tabindex="0">${esc(e.title)}</div>
+      <div class="sub">${now ? '<span class="now-tag">進行中</span>' : ''}${statusChip(e.status)}<span class="ty">${esc(e.type)}</span></div>
+      ${e.note ? `<div class="note">${esc(e.note)}</div>` : ''}
+    </div>
+  </li>`;
+}
+function viewSchedule() {
+  const t = today();
+  const match = (e) => (evType === '全部' || e.type === evType) && (evStatus === '全部' || e.status === evStatus);
+  const list = DB.events.filter(match).sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999') || a.title.localeCompare(b.title));
+  const past = list.filter((e) => isPast(e, t));
+  const rest = list.filter((e) => !isPast(e, t));
+  const groups = [];
+  for (const e of rest) {
+    const key = e.date ? e.date.slice(0, 7) : 'none';
+    let g = groups.find((x) => x.key === key);
+    if (!g) groups.push((g = { key, items: [] }));
+    g.items.push(e);
+  }
+  const monthTitle = (key) => {
+    if (key === 'none') return '<h3 class="month">日期未定</h3>';
+    const [y, m] = key.split('-').map(Number);
+    return `<h3 class="month"><b>${m}</b>月<small>${y}</small></h3>`;
+  };
+  const chipRow = (label, all, cur, attr) => `<div class="chips scroll" role="group" aria-label="${label}">
+    ${['全部', ...all].map((v) => `<button type="button" ${attr}="${v}" aria-pressed="${v === cur}">${v === '全部' ? `${label}：全部` : v}</button>`).join('')}</div>`;
+  return `
+    <div class="sec"><h2>完整日程</h2><button class="pill dark" type="button" data-new-event>＋ 新增日程</button></div>
+    ${chipRow('類型', EVENT_TYPES, evType, 'data-ev-type')}
+    ${chipRow('狀態', EVENT_STATUS, evStatus, 'data-ev-status')}
+    <div data-testid="event-list">
+    ${past.length ? `<details class="past-box"><summary>已經過去的 ${past.length} 筆</summary>
+      <ul class="list panel">${past.map((e) => eventRow(e, t, true)).join('')}</ul></details>` : ''}
+    <p class="today-line"><span>今天 ${esc(fmtDate(t))}</span></p>
+    ${groups.length ? groups.map((g) => `${monthTitle(g.key)}<ul class="list panel">${g.items.map((e) => eventRow(e, t)).join('')}</ul>`).join('')
+      : '<div class="panel empty">沒有符合的日程。</div>'}
+    </div>`;
+}
+
+function openEventForm(ev = null) {
+  const x = ev || { title: '', date: '', endDate: '', dateText: '', type: '活動', status: '待確認', note: '' };
+  const opts = (list, cur) => list.map((v) => `<option ${v === cur ? 'selected' : ''}>${v}</option>`).join('');
+  $('#form').innerHTML = `
+    <form method="dialog" data-col="events" data-id="${esc(x.id || '')}">
+      <h2 id="form-title">${ev ? '編輯日程' : '新增日程'}</h2>
+      <label class="field"><span>事項 <em>必填</em></span><input type="text" name="title" value="${esc(x.title)}" maxlength="200" required></label>
+      <div class="two">
+        <label class="field"><span>日期</span><input type="date" name="date" value="${esc(x.date)}"></label>
+        <label class="field"><span>結束日（選填）</span><input type="date" name="endDate" value="${esc(x.endDate)}"></label>
+      </div>
+      <label class="field"><span>日期還不確定？寫在這裡</span><input type="text" name="dateText" value="${esc(x.dateText)}" maxlength="60" placeholder="例如：12 月下旬、2/20 或 2/21"></label>
+      <div class="two">
+        <label class="field"><span>類型</span><select name="type">${opts(EVENT_TYPES, x.type)}</select></label>
+        <label class="field"><span>狀態</span><select name="status">${opts(EVENT_STATUS, x.status)}</select></label>
+      </div>
+      <label class="field"><span>備註</span><textarea name="note" maxlength="1000">${esc(x.note)}</textarea></label>
+      <div class="form-acts">
+        <button class="pill dark grow" type="submit">儲存</button>
+        <button class="pill" type="button" data-close>取消</button>
+        ${ev ? '<button class="pill danger" type="button" data-delete>刪除</button>' : ''}
+      </div>
+    </form>`;
+  $('#form').showModal();
+}
 
 // ---------- 其他分頁（之後的步驟） ----------
 const PLACEHOLDER = (name) => `<div class="sec"><h2>${name}</h2></div><div class="panel empty">這一頁下一步會做好。</div>`;
 const VIEWS = {
   me: viewMe,
-  schedule: () => PLACEHOLDER('完整日程'),
+  schedule: viewSchedule,
   tasks: viewTasks,
   team: () => PLACEHOLDER('分工與私訊'),
   alerts: () => PLACEHOLDER('提醒'),
@@ -290,12 +377,21 @@ $('#view').addEventListener('click', (ev) => {
   const f = ev.target.closest('[data-filter]');
   if (f) { taskFilter = f.dataset.filter; return render(); }
   if (ev.target.closest('[data-new-task]')) return openTaskForm();
+  if (ev.target.closest('[data-new-event]')) return openEventForm();
+  const ty = ev.target.closest('[data-ev-type]');
+  if (ty) { evType = ty.dataset.evType; return render(); }
+  const st = ev.target.closest('[data-ev-status]');
+  if (st) { evStatus = st.dataset.evStatus; return render(); }
+  const ee = ev.target.closest('[data-edit-event]');
+  if (ee) return openEventForm(DB.events.find((x) => x.id === ee.dataset.editEvent));
   const ed = ev.target.closest('[data-edit]');
   if (ed) return openTaskForm(DB.tasks.find((x) => x.id === ed.dataset.edit));
 });
 $('#view').addEventListener('keydown', (ev) => {
   const ed = ev.target.closest('[data-edit]');
   if (ed && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); openTaskForm(DB.tasks.find((x) => x.id === ed.dataset.edit)); }
+  const ee = ev.target.closest('[data-edit-event]');
+  if (ee && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); openEventForm(DB.events.find((x) => x.id === ee.dataset.editEvent)); }
 });
 $('#view').addEventListener('submit', async (ev) => {
   if (!ev.target.matches('[data-quick]')) return;
