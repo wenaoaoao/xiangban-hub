@@ -1,0 +1,22 @@
+{
+  "name": "xiangban-hub",
+  "version": "1.0.0",
+  "description": "巷伴團隊進度平台",
+  "scripts": {
+    "dev": "node server.js",
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
+    "vendor": "node scripts/vendor.mjs"
+  },
+  "dependencies": {
+    "@vercel/blob": "^2.9.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright": "^1.65.2"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  }
+}
