@@ -5,9 +5,9 @@ import { promises as fs, readFileSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
-import { saveLocalFile, guessType } from './lib/store.js';
+import { saveLocalFile, guessType } from '../lib/store.js';
 
-const root = path.dirname(new URL(import.meta.url).pathname);
+const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
 const pub = path.join(root, 'public');
 const vercelHeaders = JSON.parse(readFileSync(path.join(root, 'vercel.json'), 'utf8')).headers[0].headers;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',

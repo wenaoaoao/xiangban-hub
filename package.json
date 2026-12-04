@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "時間管理大師：巷伴團隊進度平台",
   "scripts": {
-    "dev": "node server.js",
+    "dev": "node scripts/dev-server.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
     "vendor": "node scripts/vendor.mjs"
   },

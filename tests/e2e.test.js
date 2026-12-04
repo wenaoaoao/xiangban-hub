@@ -5,7 +5,7 @@ import { chromium, devices } from 'playwright';
 import { tempDataDir, chromiumOptions } from './helpers.js';
 
 const { cleanup } = tempDataDir();
-const { createServer } = await import('../server.js');
+const { createServer } = await import('../scripts/dev-server.js');
 let server, base, browser;
 
 before(async () => {

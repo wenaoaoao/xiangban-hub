@@ -33,7 +33,7 @@
    - 看不到的話：按清單下方的 **Adjust GitHub App Permissions →**，在 GitHub 的頁面把 `xiangban-hub` 加進允許的儲存庫，存檔後回來重新整理。
 4. 設定頁：
    - **Project Name**：可以改，例如 `xiangban`（會變成網址 `xiangban.vercel.app`，已被用走的話 Vercel 會提示）。
-   - **Framework Preset**：選 **Other**。
+   - **Application Preset**（或 **Framework Preset**）：顯示 **Node** 或 **Other** 都可以，**不用改**。專案裡的 `vercel.json` 已經指定好設定，會蓋過這一欄。
    - 其他（Build and Output Settings、Environment Variables）**都不用動**。
 5. 按 **Deploy**，等一兩分鐘出現恭喜畫面。這時網頁已經能開，但**資料還不會存到雲端**，請接著做第 2 步。
 
@@ -178,6 +178,7 @@ npm test
 | `lib/store.js` | 雲端／本機存放、同時寫入處理、用量計數 |
 | `lib/seed.js` | 第一次啟動時匯入的初始資料（日程、任務、待決定、合作單位） |
 | `lib/activity.js` | 提醒頁的動態紀錄 |
+| `scripts/dev-server.js` | 本機開發用的伺服器（Vercel 上不會用到） |
 | `tests/` | 自動測試 |
 
 ---
