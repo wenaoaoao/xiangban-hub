@@ -266,7 +266,7 @@ const statusChip = (s) => `<span class="st st-${esc(s)}">${esc(s)}</span>`;
 function dateBlock(e, withMonth = false) {
   if (!e.date) return '<div class="db"><span class="db-s">未定</span></div>';
   const d = parse(e.date);
-  if (e.dateText) return `<div class="db"><span class="db-s">${esc(e.dateText.replace(/^\d{4}\//, '').replace(/^(\d+)\s+(?=\D)/, '$1 月'))}</span></div>`;
+  if (e.dateText) return `<div class="db"><span class="db-s">${esc(e.dateText.replace(/^\d{4}\//, '').replace(/^(\d+)\s+(?=\D)/, '$1 月')).replace(/^(\d+ ?月)(?=\S)/, '$1<br>')}</span></div>`;
   const end = e.endDate && e.endDate !== e.date ? parse(e.endDate) : null;
   const day = end ? `${d.getDate()}<i>–</i>${end.getMonth() === d.getMonth() ? end.getDate() : `${end.getMonth() + 1}/${end.getDate()}`}` : d.getDate();
   return `<div class="db"><span class="db-n ${end ? 'range' : ''}">${day}</span><span class="db-w">${withMonth ? `${d.getFullYear() !== parse(today()).getFullYear() ? `${d.getFullYear()}/` : ''}${d.getMonth() + 1} 月` : end ? '' : `星期${WEEK[d.getDay()]}`}</span></div>`;

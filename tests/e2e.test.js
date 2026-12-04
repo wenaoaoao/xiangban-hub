@@ -137,22 +137,25 @@ test('五個分頁都在，點了會切換', async () => {
   await ctx.close();
 });
 
-test('手機上字夠大（≥16px）、按鈕夠大（≥44px）', async () => {
+test('手機上內文 16px、標籤至少 12px、按鈕夠大（≥44px）', async () => {
   const { ctx, page } = await phone();
   await page.addInitScript(() => localStorage.setItem('xiangban-me', '魏辰安'));
   await page.goto(`${base}/#tasks`);
   await page.getByTestId('task-list').waitFor();
   const small = await page.evaluate(() => [...document.querySelectorAll('main *, header *')]
     .filter((el) => el.childNodes.length && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))
-    .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 14.4) // 標籤與附註最小 0.85rem ≈ 14.45px
+    .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 12) // 標籤與附註最小 0.75rem = 12px
     .map((el) => el.textContent.trim().slice(0, 20)));
   assert.deepEqual(small, []);
   const body = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.kc .t')).fontSize));
   assert.ok(body >= 16, `內文 ${body}px`);
   const big = await page.locator('.tabs a, .kc button, .kc select, .chips button').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
   assert.ok(big.every((h) => h >= 44), `按鈕高度 ${big}`);
-  const lines = await page.locator('.brand, .me').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)));
-  assert.ok(lines.every((n) => n < 1.9), `標題列只能一行（${lines}）`);
+  const lines = await page.locator('.brand, .me').evaluateAll((els) => els.map((e) => {
+    const r = document.createRange(); r.selectNodeContents(e);
+    return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size;
+  }));
+  assert.ok(lines.every((n) => n === 1), `標題列只能一行（${lines}）`);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   assert.equal(overflow, false, '手機上不能左右滑');
   await ctx.close();
