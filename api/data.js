@@ -3,7 +3,7 @@
 // POST /api/data {action:'delete', col, id}   → 刪除一筆（附檔一起刪）
 import crypto from 'node:crypto';
 import { readAll, mutate, deleteFile, isCloud } from '../lib/store.js';
-import { clean, COLLECTIONS, UserError } from '../lib/schema.js';
+import { clean, COLLECTIONS, UserError, MAX_MESSAGES } from '../lib/schema.js';
 import { describeChange, record } from '../lib/activity.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -13,7 +13,7 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
 export async function GET() {
   try {
     const db = await readAll();
-    return json({ ...db, mode: isCloud() ? 'cloud' : 'local' });
+    return json({ events: [], tasks: [], files: [], profiles: [], messages: [], activity: [], ...db, mode: isCloud() ? 'cloud' : 'local' });
   } catch (e) {
     console.error(e);
     return json({ error: '讀取資料失敗，請稍後再試' }, 500);
@@ -41,6 +41,7 @@ export async function POST(request) {
         }
         const item = { id: crypto.randomUUID().slice(0, 12), ...clean(col, input), createdAt: now, updatedAt: now, updatedBy };
         db[col].push(item);
+        if (col === 'messages' && db.messages.length > MAX_MESSAGES) db.messages.splice(0, db.messages.length - MAX_MESSAGES);
         return { item, activity: record(db, describeChange(col, null, item, updatedBy || item.author), now) };
       });
       return json(saved);

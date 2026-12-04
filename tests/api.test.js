@@ -98,3 +98,13 @@ test('新增日程也會留下提醒紀錄', async () => {
   assert.equal(a.type, 'event_new');
   assert.equal(a.actor, '宋昀芹');
 });
+
+test('私訊：要有內容，欄位會清理', async () => {
+  const bad = await post({ action: 'save', col: 'messages', item: { from: '劉巧文', to: '宋昀芹', text: '  ' } });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.error, '請輸入訊息');
+  const ok = await post({ action: 'save', col: 'messages', item: { from: '劉巧文', to: '宋昀芹', text: '嗨', hack: 1 } });
+  assert.equal(ok.body.item.text, '嗨');
+  assert.equal(ok.body.item.hack, undefined);
+  assert.deepEqual(ok.body.activity, []);
+});

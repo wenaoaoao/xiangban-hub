@@ -51,7 +51,7 @@ $('#who-list').addEventListener('click', (ev) => {
   const b = ev.target.closest('button[data-name]'); if (!b) return;
   localStorage.setItem(ME_KEY, b.dataset.name);
   $('#who').close(); renderMe();
-  if (DB) { initSeen(); notify(); }
+  if (DB) { initSeen(); initDmSeen(); notify(); }
   render(); toast(`你好，${b.dataset.name}`);
 });
 // 還沒選人之前不能關掉視窗
@@ -255,7 +255,7 @@ $('#form').addEventListener('submit', async (ev) => {
   const btn = $('[type=submit]', form); btn.disabled = true;
   try {
     await save(col, { ...(old || {}), ...data });
-    $('#form').close(); toast(id ? '已儲存' : '已新增'); render();
+    $('#form').close(); toast(id || col === 'profiles' ? '已儲存' : '已新增'); render();
   } catch (e) { toast(e.message); btn.disabled = false; }
 });
 
@@ -445,6 +445,9 @@ function updateBadge() {
   const n = location.hash === '#alerts' ? 0 : unreadCount();
   b.hidden = !n; b.textContent = n > 9 ? '9+' : String(n);
   $('.tabs a[data-tab="alerts"]').setAttribute('aria-label', n ? `提醒，${n} 則新動態` : '提醒');
+  const d = unreadDm(); const bd = $('#badge-dm');
+  bd.hidden = !d; bd.textContent = d > 9 ? '9+' : String(d);
+  $('.tabs a[data-tab="team"]').setAttribute('aria-label', d ? `分工，${d} 則未讀私訊` : '分工');
 }
 
 /** 跳出通知：別人的新動態，以及今天、明天的事（每天每件只跳一次） */
@@ -452,6 +455,11 @@ function notify() {
   if (!DB || !getMe()) return;
   const msgs = [];
   const popped = localStorage.getItem(poppedKey()) || '';
+  const dmPopped = localStorage.getItem(dmPoppedKey()) || '';
+  const dms = (DB.messages || []).filter((m) => m.to === getMe() && m.from !== getMe() && m.createdAt > dmPopped && m.from !== chatWith);
+  for (const m of [...dms].reverse()) msgs.push({ who: m.from, chat: m.from, html: `<b>${esc(short(m.from))}</b> 傳訊息給你：${esc(m.text.slice(0, 60))}` });
+  const newestDm = (DB.messages || []).reduce((a, m) => (m.createdAt > a ? m.createdAt : a), '');
+  if (newestDm > dmPopped) localStorage.setItem(dmPoppedKey(), newestDm);
   for (const a of fromOthers(popped).reverse()) msgs.push({ who: a.actor, html: `<b>${esc(you(a.actor))}</b> ${describe(a)}` });
   if (newestAt() > popped) localStorage.setItem(poppedKey(), newestAt());
 
@@ -472,13 +480,17 @@ let popTimer;
 function showPop(msgs) {
   const el = $('#pop');
   const shown = msgs.slice(0, 2);
-  el.innerHTML = shown.map((m) => `<a class="pop-card" href="#alerts">${m.who ? avatar(m.who) : '<span class="av av-bell" aria-hidden="true">!</span>'}<span class="pop-t">${m.html}</span></a>`).join('')
+  el.innerHTML = shown.map((m) => `<a class="pop-card" href="${m.chat ? '#team' : '#alerts'}" ${m.chat ? `data-chat="${esc(m.chat)}"` : ''}>${m.who ? avatar(m.who) : '<span class="av av-bell" aria-hidden="true">!</span>'}<span class="pop-t">${m.html}</span></a>`).join('')
     + (msgs.length > 2 ? `<a class="pop-card more" href="#alerts">還有 ${msgs.length - 2} 則 →</a>` : '');
   el.hidden = false;
   clearTimeout(popTimer); popTimer = setTimeout(() => { el.hidden = true; }, 7000);
 }
 
-$('#pop').addEventListener('click', () => { $('#pop').hidden = true; });
+$('#pop').addEventListener('click', (ev) => {
+  $('#pop').hidden = true;
+  const c = ev.target.closest('[data-chat]');
+  if (c) { ev.preventDefault(); location.hash = '#team'; openChat(c.dataset.chat); }
+});
 
 let lastFetch = 0;
 async function refresh(force = false) {
@@ -488,22 +500,134 @@ async function refresh(force = false) {
   afterLoad();
 }
 function afterLoad() {
-  initSeen(); notify(); updateBadge();
-  // 正在填表單或打字時不要重畫
-  const busy = $('#form').open || $('#who').open || document.activeElement?.matches('input, textarea, select');
+  initSeen(); initDmSeen(); notify();
+  if ($('#chat').open) renderChat();
+  updateBadge();
+  // 正在填表單、聊天或打字時不要重畫
+  const busy = $('#form').open || $('#who').open || $('#chat').open || document.activeElement?.matches('input, textarea, select');
   if (!busy) render();
 }
 setInterval(() => { if (document.visibilityState === 'visible') refresh(true); }, POLL_MS);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
 window.addEventListener('focus', () => refresh());
 
-// ---------- 其他分頁（之後的步驟） ----------
-const PLACEHOLDER = (name) => `<div class="sec"><h2>${name}</h2></div><div class="panel empty">這一頁下一步會做好。</div>`;
+
+// ---------- 分工＋私訊 ----------
+const profileOf = (name) => (DB.profiles || []).find((x) => x.title === name);
+const dmKey = (other) => `xiangban-dm:${getMe()}:${other}`; // 和某人的對話看到哪一則
+const dmPoppedKey = () => `xiangban-popped-dm:${getMe()}`;
+const msgsWith = (other) => (DB.messages || []).filter((m) => (m.from === getMe() && m.to === other) || (m.from === other && m.to === getMe()))
+  .sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+const unreadFrom = (other) => {
+  const seen = localStorage.getItem(dmKey(other)) || '';
+  return (DB.messages || []).filter((m) => m.from === other && m.to === getMe() && m.createdAt > seen).length;
+};
+const unreadDm = () => MEMBERS.filter((m) => m !== getMe()).reduce((n, m) => n + unreadFrom(m), 0);
+
+function initDmSeen() {
+  // 第一次以某個身分開啟：舊訊息不跳通知，但對話裡的未讀仍算
+  if (localStorage.getItem(dmPoppedKey()) === null) {
+    localStorage.setItem(dmPoppedKey(), (DB.messages || []).reduce((m, x) => (x.createdAt > m ? x.createdAt : m), ''));
+  }
+}
+
+function viewTeam() {
+  const me = getMe();
+  const cards = MEMBERS.map((name) => {
+    const mine = DB.tasks.filter((x) => x.assignee === name);
+    const open = mine.filter((x) => x.status !== '已完成').sort(byPriority);
+    const done = mine.length - open.length;
+    const scope = profileOf(name)?.scope || '';
+    const n = name === me ? 0 : unreadFrom(name);
+    const head = name === me
+      ? `${avatar(name, 'av-lg')}`
+      : `<button class="av-btn" type="button" data-chat="${esc(name)}" aria-label="私訊 ${esc(name)}${n ? `，${n} 則未讀` : ''}">${avatar(name, 'av-lg')}${n ? `<b class="dot">${n > 9 ? '9+' : n}</b>` : ''}</button>`;
+    return `<article class="mem" data-testid="member-${esc(name)}">
+      <div class="mem-top">
+        ${head}
+        <div class="body"><h3>${esc(name)}${name === me ? '<small>（你）</small>' : ''}</h3>
+          <span class="sub"><span>進行中 <b class="who">${open.length}</b></span><span>已完成 <b class="who">${done}</b></span></span></div>
+        ${name === me ? '' : `<button class="pill dark" type="button" data-chat="${esc(name)}">私訊</button>`}
+      </div>
+      <div class="mem-scope">
+        <div class="k">負責範圍</div>
+        <p class="${scope ? '' : 'muted'}">${scope ? esc(scope).replace(/\n/g, '<br>') : '待補'}</p>
+        <button class="link-btn" type="button" data-edit-scope="${esc(name)}">編輯負責範圍</button>
+      </div>
+      ${open.length ? `<ul class="mem-tasks">${open.slice(0, 3).map((x) => `<li data-edit="${esc(x.id)}" tabindex="0">${shape(x.level, `lv-c-${esc(x.level)}`)}<span>${esc(x.title)}</span></li>`).join('')}
+        ${open.length > 3 ? `<li class="more">還有 ${open.length - 3} 件</li>` : ''}</ul>` : ''}
+    </article>`;
+  }).join('');
+  return `<div class="sec"><h2>分工</h2><span class="muted small">點頭貼可以私訊</span></div><div class="mems">${cards}</div>`;
+}
+
+function openScopeForm(name) {
+  const p = profileOf(name);
+  const dlg = $('#form');
+  dlg.innerHTML = `<form data-col="profiles" data-id="${esc(p?.id || '')}">
+    <h2 id="form-title">${esc(name)} 的負責範圍</h2>
+    <input type="hidden" name="title" value="${esc(name)}">
+    <label class="field"><span>負責範圍</span><textarea name="scope" maxlength="2000" rows="6" placeholder="例如：據點聯絡、活動流程、簡報設計">${esc(p?.scope || '')}</textarea></label>
+    <div class="form-acts"><button class="pill" type="button" data-close>取消</button><span class="grow"></span><button class="pill dark" type="submit">儲存</button></div>
+  </form>`;
+  dlg.showModal();
+}
+
+let chatWith = '';
+function renderChat() {
+  const list = msgsWith(chatWith);
+  const log = $('#chat-log');
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  let lastDay = '';
+  log.innerHTML = list.length ? list.map((m) => {
+    const d = ymd(new Date(m.createdAt));
+    const day = d !== lastDay ? `<div class="chat-day">${d === today() ? '今天' : fmtDate(d)}</div>` : '';
+    lastDay = d;
+    const time = new Date(m.createdAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+    return `${day}<div class="bub ${m.from === getMe() ? 'out' : 'in'}"><p>${esc(m.text).replace(/\n/g, '<br>')}</p><time>${time}</time></div>`;
+  }).join('') : `<p class="chat-empty">還沒有訊息。打聲招呼吧！</p>`;
+  if (atBottom || !log.dataset.ready) log.scrollTop = log.scrollHeight;
+  log.dataset.ready = '1';
+  const newest = list.filter((m) => m.from === chatWith).reduce((a, m) => (m.createdAt > a ? m.createdAt : a), '');
+  if (newest > (localStorage.getItem(dmKey(chatWith)) || '')) localStorage.setItem(dmKey(chatWith), newest);
+  updateBadge();
+}
+function openChat(name) {
+  chatWith = name;
+  $('#chat-av').innerHTML = avatar(name);
+  $('#chat-title').textContent = name;
+  delete $('#chat-log').dataset.ready;
+  renderChat();
+  $('#chat').showModal();
+  $('#chat-form').elements.text.focus();
+  refresh(true);
+}
+$('#chat').addEventListener('click', (ev) => { if (ev.target.closest('[data-chat-close]')) $('#chat').close(); });
+$('#chat').addEventListener('close', () => { chatWith = ''; render(); });
+$('#chat-form').addEventListener('keydown', (ev) => {
+  // 電腦上按 Enter 送出、Shift+Enter 換行；手機輸入法選字時不送出
+  if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && matchMedia('(pointer: fine)').matches) { ev.preventDefault(); $('#chat-form').requestSubmit(); }
+});
+$('#chat-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const box = ev.target.elements.text;
+  const text = box.value.trim();
+  if (!text) return;
+  const btn = $('[type=submit]', ev.target); btn.disabled = true;
+  try {
+    await save('messages', { from: getMe(), to: chatWith, text });
+    box.value = ''; renderChat(); $('#chat-log').scrollTop = $('#chat-log').scrollHeight;
+  } catch (e) { toast(e.message); }
+  btn.disabled = false; box.focus();
+});
+// 對話開著時，每 15 秒看一次有沒有新訊息
+setInterval(() => { if ($('#chat').open && document.visibilityState === 'visible') refresh(true); }, 15000);
+// ---------- 分頁 ----------
 const VIEWS = {
   me: viewMe,
   schedule: viewSchedule,
   tasks: viewTasks,
-  team: () => PLACEHOLDER('分工與私訊'),
+  team: viewTeam,
   alerts: viewAlerts,
 };
 
@@ -545,6 +669,10 @@ $('#view').addEventListener('click', (ev) => {
   if (ed) return openTaskForm(DB.tasks.find((x) => x.id === ed.dataset.edit));
   const op = ev.target.closest('[data-open]');
   if (op) return openRef(op.dataset.open);
+  const ch = ev.target.closest('[data-chat]');
+  if (ch) return openChat(ch.dataset.chat);
+  const sc = ev.target.closest('[data-edit-scope]');
+  if (sc) return openScopeForm(sc.dataset.editScope);
 });
 function openRef(ref) {
   const [kind, id] = ref.split(':');

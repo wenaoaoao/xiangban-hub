@@ -276,3 +276,57 @@ test('提醒：別人的動作會跳出通知、紅點計數，提醒頁有動�
   assert.equal(await page.locator('#badge').isVisible(), false);
   await ctx.close();
 });
+
+test('分工：負責範圍可編輯（預設待補），點頭貼可以私訊，對方會收到通知', async () => {
+  const open = async (name) => {
+    const ctx = await browser.newContext({ ...devices['iPhone 13'], locale: 'zh-TW', timezoneId: 'Asia/Taipei' });
+    const page = await ctx.newPage();
+    await page.clock.install({ time: FIXED_NOW });
+    await page.addInitScript((n) => localStorage.setItem('xiangban-me', n), name);
+    await page.goto(`${base}/#team`);
+    await page.getByTestId(`member-${name}`).waitFor();
+    return { ctx, page };
+  };
+  const a = await open('劉巧文');
+  const b = await open('宋昀芹');
+
+  // 三張卡、預設待補；編輯自己的負責範圍
+  for (const m of ['魏辰安', '劉巧文', '宋昀芹']) assert.match(await a.page.getByTestId(`member-${m}`).innerText(), /負責範圍\s*待補/);
+  await a.page.getByTestId('member-劉巧文').getByRole('button', { name: '編輯負責範圍' }).click();
+  await a.page.locator('#form textarea[name="scope"]').fill('據點聯絡、活動流程');
+  await a.page.locator('#form').getByRole('button', { name: '儲存' }).click();
+  await a.page.getByTestId('member-劉巧文').getByText('據點聯絡、活動流程').waitFor();
+  assert.equal(await a.page.getByTestId('member-劉巧文').getByRole('button', { name: '私訊' }).count(), 0, '自己不能私訊自己');
+
+  // 巧文點昀芹的頭貼 → 私訊
+  await a.page.getByTestId('member-宋昀芹').getByRole('button', { name: '私訊 宋昀芹' }).click();
+  const chatA = a.page.locator('#chat');
+  await chatA.getByText('還沒有訊息').waitFor();
+  await chatA.getByRole('textbox', { name: '輸入訊息' }).fill('週六可以去場勘嗎？');
+  await chatA.getByRole('button', { name: '送出' }).click();
+  await chatA.locator('.bub.out', { hasText: '週六可以去場勘嗎？' }).waitFor();
+
+  // 昀芹：3 分鐘內收到通知、分工紅點 1
+  await b.page.clock.runFor(3 * 60 * 1000 + 1000);
+  await b.page.locator('#pop').getByText('巧文 傳訊息給你：週六可以去場勘嗎？').waitFor();
+  await b.page.locator('#badge-dm', { hasText: '1' }).waitFor();
+  // 別人的負責範圍也看得到
+  await b.page.getByTestId('member-劉巧文').getByText('據點聯絡、活動流程').waitFor();
+  await b.page.getByTestId('member-劉巧文').getByRole('button', { name: '私訊 劉巧文，1 則未讀' }).click();
+  const chatB = b.page.locator('#chat');
+  await chatB.locator('.bub.in', { hasText: '週六可以去場勘嗎？' }).waitFor();
+  assert.equal(await b.page.locator('#badge-dm').isVisible(), false, '看過就沒有紅點');
+  await chatB.getByRole('textbox', { name: '輸入訊息' }).fill('可以！');
+  await chatB.getByRole('button', { name: '送出' }).click();
+  await chatB.locator('.bub.out', { hasText: '可以！' }).waitFor();
+
+  // 巧文的對話視窗開著：15 秒內看到回覆，而且不會再跳通知
+  await a.page.clock.runFor(16000);
+  await chatA.locator('.bub.in', { hasText: '可以！' }).waitFor();
+  assert.equal(await a.page.locator('#pop').isVisible(), false);
+
+  const db = await getDb();
+  assert.deepEqual(db.messages.map((m) => [m.from, m.to, m.text]), [['劉巧文', '宋昀芹', '週六可以去場勘嗎？'], ['宋昀芹', '劉巧文', '可以！']]);
+  assert.equal(db.activity.filter((x) => x.refCol === 'messages').length, 0, '私訊不會出現在公開動態');
+  await a.ctx.close(); await b.ctx.close();
+});

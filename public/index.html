@@ -26,7 +26,7 @@
     <a href="#me" data-tab="me"><svg aria-hidden="true"><use href="#i-sq"/></svg><span>我的</span></a>
     <a href="#schedule" data-tab="schedule"><svg aria-hidden="true"><use href="#i-ci"/></svg><span>日程</span></a>
     <a href="#tasks" data-tab="tasks"><svg aria-hidden="true"><use href="#i-tri"/></svg><span>任務</span></a>
-    <a href="#team" data-tab="team"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20c0-4 3.5-6 8-6s8 2 8 6M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg><span>分工</span></a>
+    <a href="#team" data-tab="team"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20c0-4 3.5-6 8-6s8 2 8 6M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg><span>分工</span><b class="badge" id="badge-dm" hidden></b></a>
     <a href="#alerts" data-tab="alerts"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg><span>提醒</span><b class="badge" id="badge" hidden></b></a>
   </nav>
   <main id="view" tabindex="-1"><p class="loading">載入中…</p></main>
@@ -36,6 +36,14 @@
     <div id="who-list" class="who-list"></div>
   </dialog>
   <dialog id="form" aria-labelledby="form-title"></dialog>
+  <dialog id="chat" aria-labelledby="chat-title">
+    <div class="chat-head"><span id="chat-av"></span><h2 id="chat-title"></h2><button class="pill" type="button" data-chat-close>關閉</button></div>
+    <div class="chat-log" id="chat-log" data-testid="chat-log"></div>
+    <form class="chat-send" id="chat-form">
+      <textarea name="text" rows="1" maxlength="2000" placeholder="輸入訊息" aria-label="輸入訊息"></textarea>
+      <button class="pill dark" type="submit">送出</button>
+    </form>
+  </dialog>
   <div id="toast" role="status" aria-live="polite"></div>
   <div id="pop" role="status" aria-live="polite" hidden></div>
   <script type="module" src="/app.js"></script>
